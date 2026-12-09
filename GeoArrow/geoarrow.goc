@@ -1,0 +1,1546 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoArrows 1.0 fuer FreeGEOS
+ *  DATEI:     geoarrow.goc
+ *
+ *  Denkspiel mit Pfeilen nach dem Vorbild der iPhone-Pfeil-Raetsel
+ *  ("Amaze GO! - Pfeil Raetsel" von Oakever Games). Eigene Umsetzung,
+ *  kein fremder Code. Spiellogik wie GeoArrows 1.2 fuer GeoWorks 1.
+ *
+ *  Jeder Pfeil ist ein geknickter Linienzug mit Spitze. Angeklickt
+ *  gleitet er hinaus - liegt ein anderer Pfeil im Weg, stoesst er an
+ *  und kostet ein Leben. Ziel: alle Pfeile vom Feld schicken.
+ *
+ *  Das Spielfeld fuellt das ganze Fenster und waechst mit ihm: das
+ *  Fenster startet maximiert, die Zellgroesse richtet sich nach der
+ *  Groesse der Ansicht (MSG_META_CONTENT_VIEW_SIZE_CHANGED).
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+@include <stdapp.goh>
+@include <Objects/helpCC.goh>
+#include <timer.h>
+#include <string.h>
+#include <input.h>
+#include <initfile.h>
+#include <sound.h>
+
+#include "galogic.h"
+
+/***********************************************************************
+ *              Konstanten
+ ***********************************************************************/
+
+#define HELP_FILE   "GeoArrows Hilfe"
+#define INI_CAT     "GeoArrows"
+
+#define COL_16      0
+#define COL_RGB     1
+
+#define LOOK_CREAM  0               /* Pfeile auf Creme */
+#define LOOK_MINT   1               /* Pfeile auf Mint */
+#define LOOK_SNAKE  2               /* Schlangen auf der Wiese */
+#define NUM_LOOKS   3
+
+#define OPT_GRID    1
+#define OPT_SOUND   2
+
+#define START_LIVES 3
+
+/* Spielzustand */
+#define ST_PLAY     0
+#define ST_ANIM     1               /* ein Pfeil gleitet */
+#define ST_WON      2
+#define ST_LOST     3
+
+/* Klaenge */
+#define SND_GO      0
+#define SND_BUMP    1
+#define SND_WON     2
+#define SND_LOST    3
+#define SND_HINT    4
+#define NUM_SND     5
+
+/* logische Farben */
+#define CL_BG       0
+#define CL_LINE     1
+#define CL_HINT     2
+#define CL_BAD      3
+#define CL_DOT      4
+#define CL_TITLE    5
+#define CL_STAGE    6
+#define CL_LIFE     7
+#define CL_LIFEOFF  8
+#define CL_TEXT     9
+#define CL_BAR      10
+#define CL_BARBG    11
+#define CL_BOX      12
+#define CL_BOXD     13
+#define CL_CURSOR   14
+#define CL_WHITE    15
+#define CL_BLACK    16
+#define CL_SN1      17              /* fuenf Schlangenfarben */
+#define NUM_CL      22
+
+/***********************************************************************
+ *              Klassen
+ ***********************************************************************/
+
+@class GAProcessClass, GenProcessClass;
+    @message void MSG_GA_SOUND(word snd);
+@endc;
+
+@class GAContentClass, VisContentClass;
+    @message void MSG_GA_TICK();
+    @message void MSG_GA_RESTART();
+    @message void MSG_GA_HINT();
+    @message void MSG_GA_LEVEL_FIRST();
+    @message void MSG_GA_LEVEL_PREV();
+    @message void MSG_GA_LEVEL_NEXT();
+    @message void MSG_GA_LEVEL_MAX();
+    @message void MSG_GA_GOTO();
+    @message void MSG_GA_CHOOSE();
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_GA_SET_LOOK;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_GA_SET_COLORS;
+    @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_GA_SET_OPTS;
+@endc;
+
+@classdecl GAProcessClass, neverSaved;
+@classdecl GAContentClass;
+
+/***********************************************************************
+ *              Programmsymbol, Texte
+ ***********************************************************************/
+
+@start AppResource;
+
+@object GenApplicationClass GAApp = {
+    GI_visMoniker = list { @GATextMoniker, @GALargeIconMoniker,
+                           @GASmallIconMoniker, @GATinyIconMoniker,
+                           @GAMiniIconMoniker };
+    GI_comp = @GAPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @GAPrimary;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker GATextMoniker = "GeoArrows";
+
+@end AppResource;
+
+@start ICONRESOURCE, data;
+@include "gaicon.goh"
+@include "galogo.goh"
+@end ICONRESOURCE;
+
+@start StringsUI, data;
+
+/* Alle sichtbaren Texte - im ResEdit uebersetzbar.
+ * \237 = ue, \212 = ae, \232 = oe (oktal) */
+@chunk char StrLevel[]      = "Level ";
+@chunk char StrStages[]     = "Leicht|Mittel|Hart|Sehr hart|Extrem";
+@chunk char StrArrows[]     = "Pfeile: ";
+@chunk char StrOf[]         = " von ";
+@chunk char StrWon[]        = "Geschafft!";
+@chunk char StrWonKey[]     = "Klick oder Leertaste: n\212chstes Level";
+@chunk char StrLastKey[]    = "Klick oder Leertaste: noch einmal";
+@chunk char StrLost[]       = "Keine Leben mehr";
+@chunk char StrLostKey[]    = "Klick oder Leertaste: Level neu";
+
+@end StringsUI;
+
+/***********************************************************************
+ *              Oberflaeche
+ ***********************************************************************/
+
+@start Interface;
+
+@object GenPrimaryClass GAPrimary = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @GAFileMenu, @GAGameMenu, @GALevelMenu, @GAOptMenu,
+              @GATools, @GAView, @GAAboutDialog, @GAChooseDialog;
+    /* moeglichst den ganzen Bildschirm */
+    HINT_DISPLAY_MAXIMIZED_ON_STARTUP;
+    HINT_SIZE_WINDOW_AS_RATIO_OF_PARENT = { SWSS_RATIO | PCT_80,
+                                            SWSS_RATIO | PCT_80 };
+    HINT_CENTER_WINDOW;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+/* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
+
+@object GenInteractionClass GAFileMenu = {
+    GI_comp = @GAInfoTrigger;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+
+@object GenTriggerClass GAInfoTrigger = {
+    GI_visMoniker = 'I', "Info \237ber GeoArrows";
+    GTI_destination = @GAAboutDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Info-Fenster wie bei GeoMoorhuhn lite, Rechner, Metronom, GeoBounce */
+@object GenInteractionClass GAAboutDialog = {
+    GI_visMoniker = "Info \237ber GeoArrows";
+    GI_comp = @GAAboutLine1, @GAAboutLine2, @GAAboutLogoGlyph,
+              @GAAboutLine4, @GAAboutLine5, @GAAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+}
+@object GenGlyphClass GAAboutLine1 = { GI_visMoniker = "GeoArrows"; }
+@object GenGlyphClass GAAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass GAAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
+@object GenGlyphClass GAAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
+@object GenGlyphClass GAAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
+@object GenTriggerClass GAAboutOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Spiel ---------- */
+
+@object GenInteractionClass GAGameMenu = {
+    GI_visMoniker = 'S', "Spiel";
+    GI_comp = @GARestartTrigger, @GAHintTrigger;
+    GII_visibility = GIV_POPUP;
+}
+
+@object GenTriggerClass GARestartTrigger = {
+    GI_visMoniker = 'N', "Neu starten (R)";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_RESTART;
+}
+
+@object GenTriggerClass GAHintTrigger = {
+    GI_visMoniker = 'T', "Tipp (T)";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_HINT;
+}
+
+/* ---------- Level ---------- */
+
+@object GenInteractionClass GALevelMenu = {
+    GI_visMoniker = 'L', "Level";
+    GI_comp = @GALvFirst, @GALvPrev, @GALvNext, @GALvMax, @GALvChoose;
+    GII_visibility = GIV_POPUP;
+}
+@object GenTriggerClass GALvFirst = {
+    GI_visMoniker = 'E', "Erstes Level";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_LEVEL_FIRST;
+}
+@object GenTriggerClass GALvPrev = {
+    GI_visMoniker = 'V', "Voriges Level (P)";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_LEVEL_PREV;
+}
+@object GenTriggerClass GALvNext = {
+    GI_visMoniker = 'N', "N\212chstes Level (N)";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_LEVEL_NEXT;
+}
+@object GenTriggerClass GALvMax = {
+    GI_visMoniker = 'H', "H\232chstes Level";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_LEVEL_MAX;
+}
+@object GenTriggerClass GALvChoose = {
+    GI_visMoniker = 'w', "Level w\212hlen ...";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_CHOOSE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Level waehlen: nur bis zum hoechsten freigeschalteten */
+@object GenInteractionClass GAChooseDialog = {
+    GI_visMoniker = "Level w\212hlen";
+    GI_comp = @GAChooseValue, @GAChooseOK;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_COMMAND;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+}
+@object GenValueClass GAChooseValue = {
+    GI_visMoniker = "Level:";
+    GVLI_minimum = MakeWWFixed(1);
+    GVLI_maximum = MakeWWFixed(1);
+    GVLI_value = MakeWWFixed(1);
+}
+@object GenTriggerClass GAChooseOK = {
+    GI_visMoniker = 'S', "Spielen";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_GOTO;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Optionen ---------- */
+
+@object GenInteractionClass GAOptMenu = {
+    GI_visMoniker = 'O', "Optionen";
+    GI_comp = @GALookGroup, @GAColorGroup, @GAOptGroup;
+    GII_visibility = GIV_POPUP;
+}
+
+@object GenInteractionClass GALookGroup = {
+    GI_comp = @GALookList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass GALookList = {
+    GI_comp = @GALookCream, @GALookMint, @GALookSnake;
+    GIGI_selection = LOOK_CREAM;
+    GIGI_destination = @GAContent;
+    GIGI_applyMsg = MSG_GA_SET_LOOK;
+}
+@object GenItemClass GALookCream = {
+    GI_visMoniker = 'C', "Pfeile auf Creme";
+    GII_identifier = LOOK_CREAM;
+}
+@object GenItemClass GALookMint = {
+    GI_visMoniker = 'M', "Pfeile auf Mint";
+    GII_identifier = LOOK_MINT;
+}
+@object GenItemClass GALookSnake = {
+    GI_visMoniker = 'S', "Schlangen auf der Wiese";
+    GII_identifier = LOOK_SNAKE;
+}
+
+@object GenInteractionClass GAColorGroup = {
+    GI_comp = @GAColorList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass GAColorList = {
+    GI_comp = @GACol16, @GAColRGB;
+    GIGI_selection = COL_RGB;
+    GIGI_destination = @GAContent;
+    GIGI_applyMsg = MSG_GA_SET_COLORS;
+}
+@object GenItemClass GACol16 = {
+    GI_visMoniker = 'F', "16 Farben";
+    GII_identifier = COL_16;
+}
+@object GenItemClass GAColRGB = {
+    GI_visMoniker = 'E', "Echtfarben (RGB)";
+    GII_identifier = COL_RGB;
+}
+
+@object GenBooleanGroupClass GAOptGroup = {
+    GI_comp = @GAGridBool, @GASoundBool;
+    GBGI_selectedBooleans = OPT_SOUND;
+    GBGI_destination = @GAContent;
+    GBGI_applyMsg = MSG_GA_SET_OPTS;
+}
+@object GenBooleanClass GAGridBool = {
+    GI_visMoniker = 'R', "Raster (G)";
+    GBI_identifier = OPT_GRID;
+}
+@object GenBooleanClass GASoundBool = {
+    GI_visMoniker = 'T', "Ton an";
+    GBI_identifier = OPT_SOUND;
+}
+
+/* ---------- Knopfleiste ---------- */
+
+@object GenInteractionClass GATools = {
+    GI_comp = @GAToolRestart, @GAToolHint, @GAToolPrev, @GAToolNext;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+@object GenTriggerClass GAToolRestart = {
+    GI_visMoniker = "Neu starten";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_RESTART;
+}
+@object GenTriggerClass GAToolHint = {
+    GI_visMoniker = "Tipp";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_HINT;
+}
+@object GenTriggerClass GAToolPrev = {
+    GI_visMoniker = "< Voriges Level";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_LEVEL_PREV;
+}
+@object GenTriggerClass GAToolNext = {
+    GI_visMoniker = "N\212chstes Level >";
+    GTI_destination = @GAContent;
+    GTI_actionMsg = MSG_GA_LEVEL_NEXT;
+}
+
+/* ---------- Spielfeld: so gross wie das Fenster ---------- */
+
+@object GenViewClass GAView = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GVI_content = @GAContent;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
+    GVI_color = { C_WHITE, 0, 0, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_MINIMUM_SIZE = { SST_PIXELS | 300, SST_PIXELS | 220, 0 };
+    HINT_INITIAL_SIZE = { SST_PIXELS | 600, SST_PIXELS | 400, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+@end Interface;
+
+@start Content;
+
+/* Inhalt immer so gross wie die Ansicht */
+@object GAContentClass GAContent = {
+    VCNI_attrs = @default | VCNA_SAME_WIDTH_AS_VIEW | VCNA_SAME_HEIGHT_AS_VIEW;
+}
+
+@end Content;
+
+/***********************************************************************
+ *              Zustand
+ ***********************************************************************/
+
+static word    sMaxLevel = 1;       /* hoechstes freigeschaltetes Level */
+static byte    sState = ST_PLAY;
+static byte    sLives = START_LIVES;
+static byte    sLook = LOOK_CREAM;
+static byte    sRgb = 1;
+static byte    sGrid = 0;
+static byte    sSound = 1;
+static sword   sHint = -1;          /* gruen markierter Pfeil */
+static Boolean sCurShown;           /* Tastatur-Rahmen */
+static sword   sCurR, sCurC;
+static Boolean sReady;              /* Level erzeugt */
+
+/* Bildaufbau */
+static sword   vw, vh;              /* Groesse der Ansicht */
+static sword   hudH;                /* Anzeige oben */
+static sword   pitch, bx0, by0;     /* Zellgroesse, Feld links oben */
+static GStateHandle curGs;
+
+/* Animation */
+static sword   animA = -1;          /* gleitender Pfeil */
+static sword   pathR[MAXPATH], pathC[MAXPATH];
+static word    animLen;             /* Laenge des Pfeils */
+static sword   animPos, animTarget, animSpeed;
+static byte    animPhase;           /* 0 hin, 1 rot, 2 zurueck */
+static byte    animFlash;
+static Boolean animExit;            /* fliegt hinaus */
+static word    animHeadDir;
+
+static Boolean sTimerPending;
+static TimerHandle sTimer;
+static word    sTimerId;
+
+/* Klang (Prozess-Thread) */
+static MemHandle hSnd[NUM_SND];
+
+#define STR(o)  ((char *) LMemDeref(o))
+
+/***********************************************************************
+ *              Klang
+ ***********************************************************************/
+
+static const word sndGo[] = {
+    ChangeEnvelope(0, IP_WOODBLOCK, IT_STANDARD_TABLE),
+    VoiceOn(0, HIGH_C, DYNAMIC_MF), DeltaTick(2), VoiceOff(0),
+    VoiceOn(0, HIGH_G, DYNAMIC_MF), DeltaTick(3), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+static const word sndBump[] = {
+    ChangeEnvelope(0, IP_LEAD_SQUARE, IT_STANDARD_TABLE),
+    VoiceOn(0, LOW_A, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, LOW_E, DYNAMIC_F), DeltaTick(10), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+static const word sndWon[] = {
+    ChangeEnvelope(0, IP_TINKLE_BELL, IT_STANDARD_TABLE),
+    VoiceOn(0, MIDDLE_C, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, MIDDLE_E, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, MIDDLE_G, DYNAMIC_F), DeltaTick(6), VoiceOff(0),
+    VoiceOn(0, HIGH_C, DYNAMIC_F), DeltaTick(18), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+static const word sndLost[] = {
+    ChangeEnvelope(0, IP_LEAD_SQUARE, IT_STANDARD_TABLE),
+    VoiceOn(0, MIDDLE_E, DYNAMIC_F), DeltaTick(8), VoiceOff(0),
+    VoiceOn(0, MIDDLE_C, DYNAMIC_F), DeltaTick(8), VoiceOff(0),
+    VoiceOn(0, LOW_A, DYNAMIC_F), DeltaTick(16), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+static const word sndHint[] = {
+    ChangeEnvelope(0, IP_TINKLE_BELL, IT_STANDARD_TABLE),
+    VoiceOn(0, HIGH_E, DYNAMIC_MF), DeltaTick(4), VoiceOff(0),
+    VoiceOn(0, HIGH_B, DYNAMIC_MF), DeltaTick(8), VoiceOff(0),
+    General(GE_END_OF_SONG)
+};
+
+static const word * const sndTab[NUM_SND] = {
+    sndGo, sndBump, sndWon, sndLost, sndHint
+};
+
+static void
+SoundInit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (SoundAllocMusic(sndTab[i], 1, &hSnd[i]) != SOUND_ERROR_NO_ERRORS) {
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+static void
+SoundExit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (hSnd[i]) {
+            SoundStopMusic(hSnd[i]);
+            SoundFreeMusic(hSnd[i]);
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+@method GAProcessClass, MSG_GA_SOUND
+{
+    word i;
+    if (!sSound || snd >= NUM_SND || !hSnd[snd]) return;
+    for (i = 0; i < NUM_SND; i++) {
+        if (hSnd[i]) SoundStopMusic(hSnd[i]);
+    }
+    SoundPlayMusic(hSnd[snd], SP_GAME, 8, EOSF_UNLOCK);
+}
+
+static void
+Snd(word snd)
+{
+    @send process::MSG_GA_SOUND(snd);
+}
+
+/***********************************************************************
+ *              Prozess: Start, Ende, Einstellungen
+ ***********************************************************************/
+
+@method GAProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    byte          dc;
+    word          w;
+    Boolean       colKnown;
+
+    MemLock(OptrToHandle(@StrLevel));       /* Texte fuer die ganze Laufzeit */
+    if (!InitFileReadInteger(INI_CAT, "MaxLevel", &w) && w >= 1 && w <= MAXLEVEL) {
+        sMaxLevel = w;
+    }
+    gLevel = sMaxLevel;
+    if (!InitFileReadInteger(INI_CAT, "Level", &w) && w >= 1 && w <= sMaxLevel) {
+        gLevel = w;
+    }
+    if (!InitFileReadInteger(INI_CAT, "Aussehen", &w) && w < NUM_LOOKS) sLook = (byte) w;
+    if (!InitFileReadInteger(INI_CAT, "Raster", &w)) sGrid = (w != 0);
+    if (!InitFileReadInteger(INI_CAT, "Ton", &w)) sSound = (w != 0);
+    colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
+    if (colKnown) sRgb = (w != 0);
+    SoundInit();
+
+    @callsuper();
+
+    /* Bei 16 Farben (oder weniger) gleich "16 Farben" waehlen */
+    if (!colKnown) {
+        @call GAApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+        dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+        if (dc != DC_COLOR_8 && dc != DC_GRAY_8 && dc != DC_CF_RGB) sRgb = 0;
+    }
+    @call GAColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
+                                    sRgb ? COL_RGB : COL_16, FALSE);
+    @call GALookList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sLook, FALSE);
+    @call GAOptGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(
+                    (sGrid ? OPT_GRID : 0) | (sSound ? OPT_SOUND : 0), 0);
+    @send GAContent::MSG_GA_RESTART();
+}
+
+@method GAProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    if (sTimerPending) {
+        TimerStop(sTimer, sTimerId);
+        sTimerPending = FALSE;
+    }
+    SoundExit();
+    InitFileWriteInteger(INI_CAT, "MaxLevel", sMaxLevel);
+    InitFileWriteInteger(INI_CAT, "Level", gLevel);
+    InitFileWriteInteger(INI_CAT, "Aussehen", sLook);
+    InitFileWriteInteger(INI_CAT, "Raster", sGrid);
+    InitFileWriteInteger(INI_CAT, "Ton", sSound);
+    InitFileWriteInteger(INI_CAT, "Farben", sRgb);
+    InitFileCommit();
+    MemUnlock(OptrToHandle(@StrLevel));
+    return @callsuper();
+}
+
+/***********************************************************************
+ *              Farben
+ ***********************************************************************/
+
+#pragma code_seg("DrawCode")
+
+/* je Aussehen: Index (16 Farben), R, G, B */
+static const byte colTab[NUM_LOOKS][NUM_CL][4] = {
+    {   /* Pfeile auf Creme */
+        { 15, 0xF5, 0xED, 0xE0 },   /* Grund */
+        {  0, 0x3A, 0x26, 0x0E },   /* Pfeil */
+        {  2, 0x22, 0xA0, 0x40 },   /* Tipp */
+        { 12, 0xE0, 0x30, 0x24 },   /* angestossen */
+        {  7, 0xCF, 0xC2, 0xAC },   /* Rasterpunkt, Trennlinie */
+        {  6, 0xC0, 0x78, 0x38 },   /* Levelzahl */
+        {  5, 0x80, 0x44, 0xB4 },   /* Stufe */
+        {  9, 0x4C, 0xA8, 0xF0 },   /* Leben (Tropfen) */
+        {  7, 0xD8, 0xD0, 0xC4 },   /* Leben weg */
+        {  0, 0x3A, 0x26, 0x0E },   /* Text */
+        {  6, 0xC0, 0x78, 0x38 },   /* Balken */
+        {  7, 0xE4, 0xDA, 0xC8 },   /* Balken Grund */
+        { 15, 0xFF, 0xFC, 0xF6 },   /* Kasten */
+        {  6, 0xC0, 0x78, 0x38 },   /* Kasten Rand */
+        { 12, 0xE8, 0x30, 0x30 },   /* Tastatur-Rahmen */
+        { 15, 0xFF, 0xFF, 0xFF },
+        {  0, 0x00, 0x00, 0x00 },
+        { 12, 0xE0, 0x40, 0x40 }, {  9, 0x30, 0x70, 0xE0 }, { 14, 0xF0, 0x90, 0x1C },
+        { 13, 0xA0, 0x40, 0xE0 }, {  2, 0x40, 0xA0, 0x30 }
+    },
+    {   /* Pfeile auf Mint */
+        { 15, 0xD9, 0xF0, 0xE2 },
+        {  0, 0x2C, 0x48, 0x38 },
+        {  2, 0x10, 0x9C, 0x50 },
+        { 12, 0xE0, 0x30, 0x24 },
+        {  7, 0xA8, 0xCC, 0xB8 },
+        {  3, 0x10, 0x8C, 0xA0 },
+        {  5, 0x70, 0x50, 0xC8 },
+        {  3, 0x26, 0xA8, 0xC0 },
+        {  7, 0xB8, 0xD0, 0xC4 },
+        {  0, 0x2C, 0x48, 0x38 },
+        {  3, 0x10, 0x8C, 0xA0 },
+        {  7, 0xBC, 0xDC, 0xCA },
+        { 15, 0xF4, 0xFC, 0xF7 },
+        {  3, 0x10, 0x8C, 0xA0 },
+        { 12, 0xE8, 0x30, 0x30 },
+        { 15, 0xFF, 0xFF, 0xFF },
+        {  0, 0x00, 0x00, 0x00 },
+        { 12, 0xE0, 0x40, 0x40 }, {  9, 0x30, 0x70, 0xE0 }, { 14, 0xF0, 0x90, 0x1C },
+        { 13, 0xA0, 0x40, 0xE0 }, {  2, 0x40, 0xA0, 0x30 }
+    },
+    {   /* Schlangen auf der Wiese */
+        { 10, 0x8E, 0xCC, 0x72 },
+        {  0, 0x24, 0x40, 0x20 },
+        { 15, 0xFF, 0xFF, 0xFF },   /* Tipp: weisse Schlange */
+        {  8, 0x50, 0x50, 0x50 },   /* angestossen: grau */
+        {  2, 0x74, 0xB4, 0x5A },
+        {  0, 0x24, 0x48, 0x24 },
+        {  5, 0x80, 0x44, 0xB4 },
+        { 12, 0xD8, 0x24, 0x24 },   /* Herz */
+        {  2, 0x70, 0xA8, 0x5C },
+        {  0, 0x24, 0x40, 0x20 },
+        {  4, 0xD8, 0x24, 0x24 },
+        {  2, 0x76, 0xB0, 0x5E },
+        { 15, 0xF2, 0xFA, 0xEC },
+        {  2, 0x3A, 0x80, 0x2C },
+        { 15, 0xFF, 0xFF, 0xFF },
+        { 15, 0xFF, 0xFF, 0xFF },
+        {  0, 0x10, 0x10, 0x20 },
+        { 12, 0xE2, 0x3C, 0x3C }, {  9, 0x2E, 0x78, 0xE0 }, { 14, 0xF2, 0x8C, 0x18 },
+        { 13, 0xA4, 0x46, 0xE6 }, {  2, 0x3C, 0x9C, 0x2C }
+    }
+};
+
+static void
+GArea(byte c)
+{
+    const byte *e = colTab[sLook][c];
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, e[1], e[2], e[3]);
+    else GrSetAreaColor(curGs, CF_INDEX, e[0], 0, 0);
+}
+
+static void
+GText(byte c)
+{
+    const byte *e = colTab[sLook][c];
+    if (sRgb) GrSetTextColor(curGs, CF_RGB, e[1], e[2], e[3]);
+    else GrSetTextColor(curGs, CF_INDEX, e[0], 0, 0);
+}
+
+static void
+GLine(byte c)
+{
+    const byte *e = colTab[sLook][c];
+    if (sRgb) GrSetLineColor(curGs, CF_RGB, e[1], e[2], e[3]);
+    else GrSetLineColor(curGs, CF_INDEX, e[0], 0, 0);
+}
+
+static void
+Font(word size, Boolean bold)
+{
+    GrSetFont(curGs, FID_DTC_URW_SANS, MakeWWFixed(size));
+    if (bold) GrSetTextStyle(curGs, TS_BOLD, 0);
+    else GrSetTextStyle(curGs, 0, TS_BOLD);
+}
+
+static word
+UtoA(word v, char *buf)
+{
+    char t[6];
+    word n = 0, i;
+    do {
+        t[n++] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v);
+    for (i = 0; i < n; i++) buf[i] = t[n - 1 - i];
+    buf[n] = 0;
+    return n;
+}
+
+/* n-tes Feld aus "a|b|c" */
+static const char *
+Field(const char *s, word n, word *len)
+{
+    while (n && *s) {
+        if (*s++ == '|') n--;
+    }
+    *len = 0;
+    while (s[*len] && s[*len] != '|') (*len)++;
+    return s;
+}
+
+static void
+TextCentered(sword cx, sword y, const char *s, word len)
+{
+    word w = GrTextWidth(curGs, s, len);
+    GrDrawText(curGs, cx - (sword) (w / 2), y, s, len);
+}
+
+static sword
+Clamp(sword v, sword lo, sword hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/***********************************************************************
+ *              Aufteilung des Fensters
+ ***********************************************************************/
+
+static void
+Layout(void)
+{
+    sword aw, ah, pw, ph;
+
+    if (!gCols) LevelParams(gLevel);
+    hudH = Clamp(vh / 11, 30, 72);
+    aw = vw - 16;
+    ah = vh - hudH - 14;
+    if (aw < 40) aw = 40;
+    if (ah < 40) ah = 40;
+    pw = aw / (sword) gCols;
+    ph = ah / (sword) gRows;
+    pitch = Clamp(pw < ph ? pw : ph, 4, 52);
+    bx0 = (vw - pitch * (sword) gCols) / 2;
+    by0 = hudH + 7 + (ah - pitch * (sword) gRows) / 2;
+}
+
+/***********************************************************************
+ *              Zeichnen: Pfeile und Schlangen
+ ***********************************************************************/
+
+/* Dreieck: Spitze tip, Grundlinie bei base, halbe Breite w, Richtung d */
+static void
+Tri(sword cx, sword cy, word d, sword tip, sword base, sword w)
+{
+    Point p[3];
+    sword dx = dirDC[d], dy = dirDR[d];
+
+    p[0].P_x = cx + dx * tip;           p[0].P_y = cy + dy * tip;
+    p[1].P_x = cx + dx * base - dy * w; p[1].P_y = cy + dy * base + dx * w;
+    p[2].P_x = cx + dx * base + dy * w; p[2].P_y = cy + dy * base - dx * w;
+    GrFillPolygon(curGs, ODD_EVEN, p, 3);
+}
+
+/* Streifen der Breite t von der Zellmitte bis zum Rand in Richtung d */
+static void
+Arm(sword x, sword y, sword cx, sword cy, word d, sword t)
+{
+    sword h = t / 2, p = pitch;
+    switch (d) {
+    case 0: GrFillRect(curGs, cx - h, cy - h, x + p, cy - h + t); break;
+    case 1: GrFillRect(curGs, cx - h, y, cx - h + t, cy - h + t); break;
+    case 2: GrFillRect(curGs, x, cy - h, cx - h + t, cy - h + t); break;
+    default: GrFillRect(curGs, cx - h, cy - h, cx - h + t, y + p); break;
+    }
+}
+
+/* Schlangenkoerper: Streifen ab der Zellmitte bis zum Rand - die runde
+ * Mitte darueber macht die Biegungen rund */
+static void
+Body(sword x, sword y, sword cx, sword cy, word d, sword t)
+{
+    sword h = t / 2, p = pitch;
+    switch (d) {
+    case 0: GrFillRect(curGs, cx, cy - h, x + p, cy - h + t); break;
+    case 1: GrFillRect(curGs, cx - h, y, cx - h + t, cy); break;
+    case 2: GrFillRect(curGs, x, cy - h, cx, cy - h + t); break;
+    default: GrFillRect(curGs, cx - h, cy, cx - h + t, y + p); break;
+    }
+}
+
+/* Streifen der Breite t von der Zellmitte, len Punkte lang in Richtung d */
+static void
+Seg(sword cx, sword cy, word d, sword len, sword t)
+{
+    sword h = t / 2;
+    switch (d) {
+    case 0: GrFillRect(curGs, cx - h, cy - h, cx + len, cy - h + t); break;
+    case 1: GrFillRect(curGs, cx - h, cy - len, cx - h + t, cy - h + t); break;
+    case 2: GrFillRect(curGs, cx - len, cy - h, cx - h + t, cy - h + t); break;
+    default: GrFillRect(curGs, cx - h, cy - h, cx - h + t, cy + len); break;
+    }
+}
+
+/*
+ * Ein Stueck Pfeil (oder Schlange) in der Zelle x/y.
+ * prev = Richtung zur vorigen Zelle + 1 (0 = Schwanz),
+ * next = Richtung zur naechsten Zelle + 1 bzw. Flugrichtung + 1 (Spitze).
+ * Jedes Stueck bleibt in seiner Zelle - so laesst sich Zelle fuer Zelle
+ * neu zeichnen.
+ */
+static void
+Piece(sword x, sword y, word prev, word next, Boolean head, byte col)
+{
+    sword p = pitch, cx = x + p / 2, cy = y + p / 2, t, r, w, e, pr;
+    word  hd = next - 1, d;
+
+    GArea(col);
+    if (sLook != LOOK_SNAKE) {
+        t = Clamp(p / 9, 2, 6);
+        if (prev) Arm(x, y, cx, cy, prev - 1, t);
+        if (!head && next) Arm(x, y, cx, cy, hd, t);
+        GrFillRect(curGs, cx - t / 2, cy - t / 2, cx - t / 2 + t, cy - t / 2 + t);
+        if (head) {
+            /* Spitze: kleines Dreieck kurz vor dem Zellrand */
+            w = Clamp(p / 5, 3, 12);
+            e = Clamp(p * 2 / 5, 3, 22);
+            r = p / 2 - (p >= 12 ? 2 : 0);          /* Abstand der Spitze */
+            Tri(cx, cy, hd, r, r - e, w);
+            if (r - e > 0) Seg(cx, cy, hd, r - e + 1, t);   /* Schaft bis zum Dreieck */
+            if (!prev) Arm(x, y, cx, cy, OPP(hd), t);
+        }
+        return;
+    }
+    /* Schlange: dicker Koerper, runder Kopf mit Augen, spitzer Schwanz */
+    t = (p * 7) / 10;
+    if (t < 3) t = 3;
+    r = t / 2;
+    if (prev) Body(x, y, cx, cy, prev - 1, t);
+    if (!head && next) Body(x, y, cx, cy, hd, t);
+    if (!prev && !head) {
+        /* Schwanz: Spitze zeigt vom Kopf weg */
+        d = OPP(hd);
+        Tri(cx, cy, d, p / 2 - 1, 0, r);
+        GrFillEllipse(curGs, cx - r, cy - r, cx - r + t, cy - r + t);
+        GArea(col);
+        return;
+    }
+    if (head) {
+        e = Clamp(p * 2 / 5, 3, 40);            /* Kopf etwas groesser */
+        GrFillEllipse(curGs, cx - e, cy - e, cx + e, cy + e);
+        if (p >= 10) {
+            w = Clamp(p / 6, 1, 14);            /* Augenradius */
+            pr = Clamp(w / 2, 1, 7);
+            for (d = 0; d < 2; d++) {
+                sword s = d ? 1 : -1;
+                sword ex = cx + dirDC[hd] * (e / 4) + (-dirDR[hd]) * s * (e * 2 / 5);
+                sword ey = cy + dirDR[hd] * (e / 4) + dirDC[hd] * s * (e * 2 / 5);
+                GArea(CL_WHITE);
+                GrFillEllipse(curGs, ex - w, ey - w, ex + w, ey + w);
+                GArea(CL_BLACK);
+                ex += dirDC[hd] * (w - pr);
+                ey += dirDR[hd] * (w - pr);
+                GrFillEllipse(curGs, ex - pr, ey - pr, ex + pr, ey + pr);
+            }
+        }
+        return;
+    }
+    GrFillEllipse(curGs, cx - r, cy - r, cx - r + t, cy - r + t);
+}
+
+static byte
+ArrowCol(word a)
+{
+    if ((sword) a == sHint) return CL_HINT;
+    if (sLook == LOOK_SNAKE) return CL_SN1 + (a % 5);
+    return CL_LINE;
+}
+
+/* Zelle neu: Grund, Rasterpunkt, liegendes Pfeilstueck, Rahmen */
+static void
+DrawCell(sword r, sword c)
+{
+    sword x = bx0 + c * pitch, y = by0 + r * pitch, d;
+    word  idx = IDX(r, c), a, info;
+
+    GArea(CL_BG);
+    GrFillRect(curGs, x, y, x + pitch, y + pitch);
+    a = owner[idx];
+    if (a && (sword) (a - 1) != animA) {
+        info = cinfo[idx];
+        Piece(x, y, CI_PREV(info), CI_NEXT(info), (info & CI_HEAD) != 0,
+              ArrowCol(a - 1));
+    } else if (sGrid) {
+        d = Clamp(pitch / 10, 1, 4);
+        GArea(CL_DOT);
+        GrFillRect(curGs, x + pitch / 2 - d, y + pitch / 2 - d,
+                   x + pitch / 2 + d, y + pitch / 2 + d);
+    }
+    if (sCurShown && r == sCurR && c == sCurC) {
+        GLine(CL_CURSOR);
+        GrSetLineWidth(curGs, MakeWWFixed(pitch >= 16 ? 2 : 1));
+        GrDrawRect(curGs, x + 1, y + 1, x + pitch - 2, y + pitch - 2);
+        GrSetLineWidth(curGs, MakeWWFixed(1));
+    }
+}
+
+/* Stueck j des gleitenden Pfeils (wenn es gerade dazugehoert) */
+static void
+DrawMoving(word j)
+{
+    sword k = (sword) j - animPos, x, y;
+    word  prev = 0, next;
+    Boolean head;
+
+    if (k < 0 || k >= (sword) animLen) return;
+    if (!OnBoard(pathR[j], pathC[j])) return;
+    x = bx0 + pathC[j] * pitch;
+    y = by0 + pathR[j] * pitch;
+    if (k > 0) prev = DirTo(pathR[j], pathC[j], pathR[j - 1], pathC[j - 1]) + 1;
+    head = (k == (sword) animLen - 1);
+    if (head) next = animHeadDir + 1;
+    else next = DirTo(pathR[j], pathC[j], pathR[j + 1], pathC[j + 1]) + 1;
+    Piece(x, y, prev, next, head,
+          (animPhase >= 1 && !animExit) ? CL_BAD : ArrowCol(animA));
+}
+
+static void
+DrawArrowCells(word a)
+{
+    word cells[MAXLEN], n, i;
+    if (!Alive(a)) return;
+    n = ArrowCells(a, cells);
+    for (i = 0; i < n; i++) DrawCell(cells[i] / gCols, cells[i] % gCols);
+}
+
+/* ---------- Anzeige oben ---------- */
+
+/* Leben: Tropfen (Pfeile) oder Herz (Schlangen), s = Groesse */
+static void
+Life(sword x, sword y, sword s, Boolean on)
+{
+    Point p[3];
+    sword r = s / 2;
+
+    GArea(on ? CL_LIFE : CL_LIFEOFF);
+    if (sLook == LOOK_SNAKE) {
+        r = s / 4;
+        GrFillEllipse(curGs, x, y, x + 2 * r + 1, y + 2 * r + 1);
+        GrFillEllipse(curGs, x + 2 * r - 1, y, x + 4 * r, y + 2 * r + 1);
+        p[0].P_x = x;         p[0].P_y = y + r + 1;
+        p[1].P_x = x + 4 * r; p[1].P_y = y + r + 1;
+        p[2].P_x = x + 2 * r; p[2].P_y = y + s;
+        GrFillPolygon(curGs, ODD_EVEN, p, 3);
+    } else {
+        r = s * 3 / 8;
+        GrFillEllipse(curGs, x + s / 2 - r, y + s - 2 * r, x + s / 2 + r, y + s);
+        p[0].P_x = x + s / 2;     p[0].P_y = y;
+        p[1].P_x = x + s / 2 - r; p[1].P_y = y + s - r;
+        p[2].P_x = x + s / 2 + r; p[2].P_y = y + s - r;
+        GrFillPolygon(curGs, ODD_EVEN, p, 3);
+    }
+}
+
+static void
+PaintHud(void)
+{
+    char        buf[60];
+    word        n, len, i;
+    const char *s;
+    sword       f1, f2, ls, x, bw, bh, by;
+
+    GArea(CL_BG);
+    GrFillRect(curGs, 0, 0, vw, hudH);
+    GArea(CL_DOT);
+    GrFillRect(curGs, 6, hudH - 2, vw - 6, hudH);
+    f1 = Clamp(hudH * 9 / 20, 13, 34);
+    f2 = Clamp(hudH * 5 / 16, 10, 22);
+
+    /* Leben links */
+    ls = Clamp(hudH * 11 / 20, 12, 40);
+    for (i = 0; i < START_LIVES; i++) {
+        Life(10 + i * (ls + ls / 3), (hudH - ls) / 2 - 1, ls, i < sLives);
+    }
+
+    /* Level und Stufe in der Mitte */
+    strcpy(buf, STR(@StrLevel));
+    n = strlen(buf);
+    n += UtoA(gLevel, buf + n);
+    Font(f1, TRUE);
+    GText(CL_TITLE);
+    TextCentered(vw / 2, hudH / 2 - f1 + 2, buf, n);
+    s = Field(STR(@StrStages), LevelStage(gLevel), &len);
+    Font(f2, TRUE);
+    GText(CL_STAGE);
+    TextCentered(vw / 2, hudH / 2 + 2, s, len);
+
+    /* rechts: Pfeile und Fortschritt */
+    strcpy(buf, STR(@StrArrows));
+    n = strlen(buf);
+    n += UtoA(nAlive, buf + n);
+    strcpy(buf + n, STR(@StrOf));
+    n = strlen(buf);
+    n += UtoA(nArrows, buf + n);
+    Font(f2, FALSE);
+    GText(CL_TEXT);
+    len = GrTextWidth(curGs, buf, n);
+    x = vw - 12 - (sword) len;
+    GrDrawText(curGs, x, hudH / 2 - f2 - 1, buf, n);
+    bw = Clamp(vw / 5, 60, 220);
+    bh = Clamp(hudH / 6, 4, 10);
+    by = hudH / 2 + 3;
+    GArea(CL_BARBG);
+    GrFillRect(curGs, vw - 12 - bw, by, vw - 12, by + bh);
+    if (nArrows) {
+        GArea(CL_BAR);
+        GrFillRect(curGs, vw - 12 - bw, by,
+                   vw - 12 - bw + (sword) ((dword) bw * (nArrows - nAlive) / nArrows),
+                   by + bh);
+    }
+}
+
+/* Kasten bei Erfolg / ohne Leben */
+static void
+PaintBox(void)
+{
+    sword       bw, bh, l, t, f1, f2;
+    const char *s1, *s2;
+
+    if (sState != ST_WON && sState != ST_LOST) return;
+    f1 = Clamp(vh / 18, 16, 36);
+    f2 = Clamp(vh / 34, 10, 18);
+    bw = Clamp(vw * 3 / 5, 240, 560);
+    bh = f1 + f2 * 3 + 24;
+    l = (vw - bw) / 2;
+    t = by0 + (pitch * (sword) gRows - bh) / 2;
+    GArea(CL_BOXD);
+    GrFillRoundRect(curGs, l, t, l + bw, t + bh, 12);
+    GArea(CL_BOX);
+    GrFillRoundRect(curGs, l + 3, t + 3, l + bw - 3, t + bh - 3, 10);
+    if (sState == ST_WON) {
+        s1 = STR(@StrWon);
+        s2 = (gLevel >= MAXLEVEL) ? STR(@StrLastKey) : STR(@StrWonKey);
+    } else {
+        s1 = STR(@StrLost);
+        s2 = STR(@StrLostKey);
+    }
+    Font(f1, TRUE);
+    GText(sState == ST_WON ? CL_TITLE : CL_BAD);
+    TextCentered(vw / 2, t + 10, s1, strlen(s1));
+    Font(f2, FALSE);
+    GText(CL_TEXT);
+    TextCentered(vw / 2, t + 16 + f1 + f2 / 2, s2, strlen(s2));
+}
+
+/* Ausschnitt neu (Clip schon gesetzt) */
+static void
+PaintRect(sword l, sword t, sword r, sword b)
+{
+    sword rr, c, r0, r1, c0, c1;
+    word  j;
+
+    if (t < hudH) PaintHud();
+    /* Raender ums Feld */
+    GArea(CL_BG);
+    if (t < by0) GrFillRect(curGs, 0, hudH, vw, by0);
+    if (b > by0 + pitch * (sword) gRows) GrFillRect(curGs, 0, by0 + pitch * gRows, vw, vh);
+    if (l < bx0) GrFillRect(curGs, 0, by0, bx0, by0 + pitch * gRows);
+    if (r > bx0 + pitch * (sword) gCols) GrFillRect(curGs, bx0 + pitch * gCols, by0, vw, by0 + pitch * gRows);
+    if (!sReady) return;
+    c0 = Clamp((l - bx0) / pitch, 0, gCols - 1);
+    c1 = Clamp((r - bx0) / pitch, 0, gCols - 1);
+    r0 = Clamp((t - by0) / pitch, 0, gRows - 1);
+    r1 = Clamp((b - by0) / pitch, 0, gRows - 1);
+    for (rr = r0; rr <= r1; rr++) {
+        for (c = c0; c <= c1; c++) DrawCell(rr, c);
+    }
+    if (animA >= 0) {
+        for (j = animPos; j < (word) animPos + animLen; j++) DrawMoving(j);
+    }
+    PaintBox();
+}
+
+/* Direkt zeichnen (ausserhalb von MSG_VIS_DRAW) */
+static Boolean
+BeginDirect(void)
+{
+    curGs = @call GAContent::MSG_VIS_VUP_CREATE_GSTATE();
+    return curGs != NullHandle;
+}
+
+static void
+EndDirect(void)
+{
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+static void
+RedrawAll(void)
+{
+    if (BeginDirect()) {
+        PaintRect(0, 0, vw, vh);
+        EndDirect();
+    }
+}
+
+static void
+RedrawHud(void)
+{
+    if (BeginDirect()) {
+        PaintHud();
+        EndDirect();
+    }
+}
+
+static void
+RedrawArrow(word a)
+{
+    if (BeginDirect()) {
+        DrawArrowCells(a);
+        EndDirect();
+    }
+}
+
+static void
+RedrawCell(sword r, sword c)
+{
+    if (BeginDirect()) {
+        DrawCell(r, c);
+        EndDirect();
+    }
+}
+
+/* Gleitender Pfeil: alte und neue Lage neu zeichnen */
+static void
+RedrawAnim(sword oldPos)
+{
+    sword lo = oldPos < animPos ? oldPos : animPos;
+    sword hi = (oldPos > animPos ? oldPos : animPos) + (sword) animLen - 1;
+    sword j;
+
+    if (!BeginDirect()) return;
+    for (j = lo; j <= hi; j++) {
+        if (OnBoard(pathR[j], pathC[j])) {
+            DrawCell(pathR[j], pathC[j]);
+            DrawMoving(j);
+        }
+    }
+    EndDirect();
+}
+
+#pragma code_seg()
+
+/***********************************************************************
+ *              Ablauf
+ ***********************************************************************/
+
+static void
+ArmTimer(void)
+{
+    if (!sTimerPending) {
+        sTimerPending = TRUE;
+        sTimer = TimerStart(TIMER_EVENT_ONE_SHOT, @GAContent, 1,
+                            MSG_GA_TICK, 0, &sTimerId);
+    }
+}
+
+static void
+UpdateLevelUI(void)
+{
+    @call GAChooseValue::MSG_GEN_VALUE_SET_MAXIMUM(MakeWWFixed(sMaxLevel));
+    @call GAChooseValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(gLevel, FALSE);
+    if (gLevel < sMaxLevel) {
+        @call GAToolNext::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+        @call GALvNext::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+    } else {
+        @call GAToolNext::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+        @call GALvNext::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+    }
+    if (gLevel > 1) {
+        @call GAToolPrev::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+        @call GALvPrev::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+    } else {
+        @call GAToolPrev::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+        @call GALvPrev::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+    }
+}
+
+/* Level erzeugen (immer gleich fuer dieselbe Nummer), drei Leben */
+static void
+StartLevel(word n)
+{
+    if (n < 1) n = 1;
+    if (n > MAXLEVEL) n = MAXLEVEL;
+    if (sTimerPending) {
+        TimerStop(sTimer, sTimerId);
+        sTimerPending = FALSE;
+    }
+    Generate(n);
+    sReady = TRUE;
+    sLives = START_LIVES;
+    sState = ST_PLAY;
+    sHint = -1;
+    animA = -1;
+    sCurR = gRows / 2;
+    sCurC = gCols / 2;
+    Layout();
+    UpdateLevelUI();
+    RedrawAll();
+}
+
+static void
+ClearHint(void)
+{
+    sword h = sHint;
+    if (h >= 0) {
+        sHint = -1;
+        RedrawArrow(h);
+    }
+}
+
+/* Pfeil a losschicken */
+static void
+Fire(word a)
+{
+    word    cells[MAXLEN], n, i, nfree, d;
+    Boolean blocked;
+
+    if (sState != ST_PLAY || !Alive(a)) return;
+    ClearHint();
+    n = ArrowCells(a, cells);
+    for (i = 0; i < n; i++) {
+        pathR[i] = cells[i] / gCols;
+        pathC[i] = cells[i] % gCols;
+    }
+    nfree = FreeAhead(a, &blocked);
+    d = HeadDir(a);
+    animTarget = nfree + (blocked ? 0 : n);
+    for (i = n; i < n + (word) animTarget; i++) {
+        pathR[i] = pathR[i - 1] + dirDR[d];
+        pathC[i] = pathC[i - 1] + dirDC[d];
+    }
+    animA = a;
+    animLen = n;
+    animHeadDir = d;
+    animPos = 0;
+    animPhase = 0;
+    animFlash = 0;
+    animExit = !blocked;
+    animSpeed = 1 + animTarget / 24;
+    sState = ST_ANIM;
+    if (animExit) Snd(SND_GO);
+    ArmTimer();
+}
+
+static void
+CheckEnd(void)
+{
+    if (nAlive == 0) {
+        sState = ST_WON;
+        sCurShown = FALSE;
+        if (gLevel + 1 > sMaxLevel && gLevel < MAXLEVEL) sMaxLevel = gLevel + 1;
+        UpdateLevelUI();
+        Snd(SND_WON);
+        RedrawAll();
+    } else if (sLives == 0) {
+        sState = ST_LOST;
+        Snd(SND_LOST);
+        RedrawAll();
+    }
+}
+
+/* nach Erfolg / ohne Leben: weiter */
+static void
+Continue(void)
+{
+    if (sState == ST_WON) StartLevel(gLevel < MAXLEVEL ? gLevel + 1 : gLevel);
+    else if (sState == ST_LOST) StartLevel(gLevel);
+}
+
+static void
+ShowHint(void)
+{
+    sword a;
+    if (sState != ST_PLAY) return;
+    ClearHint();
+    a = FindHint();
+    if (a < 0) return;
+    sHint = a;
+    if (sCurShown) {
+        sCurShown = FALSE;
+        RedrawCell(sCurR, sCurC);
+        sCurR = aHead[a] / gCols;
+        sCurC = aHead[a] % gCols;
+        sCurShown = TRUE;
+    }
+    RedrawArrow(a);
+    if (sCurShown) RedrawCell(sCurR, sCurC);
+    Snd(SND_HINT);
+}
+
+static void
+MoveCursor(word d)
+{
+    if (sState != ST_PLAY && sState != ST_ANIM) return;
+    if (sCurShown) {
+        sCurShown = FALSE;
+        RedrawCell(sCurR, sCurC);
+        sCurR = Clamp(sCurR + dirDR[d], 0, gRows - 1);
+        sCurC = Clamp(sCurC + dirDC[d], 0, gCols - 1);
+    }
+    sCurShown = TRUE;
+    RedrawCell(sCurR, sCurC);
+}
+
+static void
+FireAt(sword r, sword c)
+{
+    word o;
+    if (!OnBoard(r, c)) return;
+    o = owner[IDX(r, c)];
+    if (o) Fire(o - 1);
+}
+
+/***********************************************************************
+ *              Inhalt: Zeichnen, Groesse, Eingaben
+ ***********************************************************************/
+
+@method GAContentClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
+{
+    GStateHandle gs;
+
+    @callsuper();
+    vw = viewWidth;
+    vh = viewHeight;
+    Layout();
+    /* alles neu - die Zellgroesse hat sich geaendert */
+    if (viewWindow) {
+        gs = GrCreateState(viewWindow);
+        GrInvalRect(gs, 0, 0, vw, vh);
+        GrDestroyState(gs);
+    }
+}
+
+@method GAContentClass, MSG_VIS_DRAW
+{
+    Rectangle mb;
+
+    if (pself->VCNI_viewWidth && (pself->VCNI_viewWidth != vw ||
+                                  pself->VCNI_viewHeight != vh)) {
+        vw = pself->VCNI_viewWidth;
+        vh = pself->VCNI_viewHeight;
+        Layout();
+    }
+    curGs = gstate;
+    GrSaveState(gstate);
+    GrGetMaskBounds(gstate, &mb);
+    if (mb.R_right >= mb.R_left && mb.R_bottom >= mb.R_top) {
+        PaintRect(mb.R_left, mb.R_top, mb.R_right + 1, mb.R_bottom + 1);
+    }
+    GrRestoreState(gstate);
+    curGs = NullHandle;
+}
+
+@method GAContentClass, MSG_GA_TICK
+{
+    sword old = animPos;
+
+    sTimerPending = FALSE;
+    if (sState != ST_ANIM || animA < 0) return;
+    switch (animPhase) {
+    case 0:                                     /* hin */
+        animPos += animSpeed;
+        if (animPos >= animTarget) animPos = animTarget;
+        RedrawAnim(old);
+        if (animPos < animTarget) break;
+        if (animExit) {
+            RemoveArrow(animA);
+            animA = -1;
+            sState = ST_PLAY;
+            RedrawHud();
+            CheckEnd();
+            return;
+        }
+        animPhase = 1;                          /* angestossen */
+        if (sLives) sLives--;
+        Snd(SND_BUMP);
+        RedrawAnim(animPos);
+        RedrawHud();
+        break;
+    case 1:                                     /* rot leuchten */
+        if (++animFlash >= 14) animPhase = 2;
+        break;
+    default:                                    /* zurueck */
+        animPos -= animSpeed;
+        if (animPos < 0) animPos = 0;
+        RedrawAnim(old);
+        if (animPos > 0) break;
+        old = animA;
+        animA = -1;
+        sState = ST_PLAY;
+        RedrawArrow(old);
+        CheckEnd();
+        return;
+    }
+    ArmTimer();
+}
+
+@method GAContentClass, MSG_META_START_SELECT
+{
+    sword x = (sword) xPosition, y = (sword) yPosition;
+
+    retVal->flags = MRF_PROCESSED;
+    @send GAView::MSG_META_GRAB_FOCUS_EXCL();
+    if (sState == ST_WON || sState == ST_LOST) {
+        Continue();
+        return;
+    }
+    if (sState != ST_PLAY || x < bx0 || y < by0) return;
+    FireAt((y - by0) / pitch, (x - bx0) / pitch);
+}
+
+@method GAContentClass, MSG_META_KBD_CHAR
+{
+    byte    lo = (byte) character;
+    Boolean ctrl = ((character >> 8) == CS_CONTROL);
+
+    if ((flags & (CF_RELEASE | CF_STATE_KEY)) ||
+        ((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
+        @callsuper();
+        return;
+    }
+    if (ctrl) {
+        switch (lo) {
+        case VC_RIGHT: MoveCursor(0); return;
+        case VC_UP:    MoveCursor(1); return;
+        case VC_LEFT:  MoveCursor(2); return;
+        case VC_DOWN:  MoveCursor(3); return;
+        case VC_ENTER:
+            if (sState == ST_WON || sState == ST_LOST) Continue();
+            else if (sCurShown) FireAt(sCurR, sCurC);
+            return;
+        case VC_F1:
+            if (flags & CF_FIRST_PRESS) {
+                HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+            }
+            return;
+        }
+    } else {
+        switch (lo) {
+        case ' ':
+            if (sState == ST_WON || sState == ST_LOST) Continue();
+            else if (sCurShown) FireAt(sCurR, sCurC);
+            else MoveCursor(0xFF);
+            return;
+        case 'r': case 'R':
+            StartLevel(gLevel);
+            return;
+        case 't': case 'T':
+            ShowHint();
+            return;
+        case 'n': case 'N':
+            if (gLevel < sMaxLevel) StartLevel(gLevel + 1);
+            return;
+        case 'p': case 'P':
+            if (gLevel > 1) StartLevel(gLevel - 1);
+            return;
+        case 'g': case 'G':
+            sGrid = !sGrid;
+            @call GAOptGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(
+                    (sGrid ? OPT_GRID : 0) | (sSound ? OPT_SOUND : 0), 0);
+            RedrawAll();
+            return;
+        }
+    }
+    @callsuper();
+}
+
+@method GAContentClass, MSG_GA_RESTART
+{
+    StartLevel(gLevel);
+}
+
+@method GAContentClass, MSG_GA_HINT
+{
+    ShowHint();
+}
+
+@method GAContentClass, MSG_GA_LEVEL_FIRST
+{
+    StartLevel(1);
+}
+
+@method GAContentClass, MSG_GA_LEVEL_PREV
+{
+    if (gLevel > 1) StartLevel(gLevel - 1);
+}
+
+@method GAContentClass, MSG_GA_LEVEL_NEXT
+{
+    if (gLevel < sMaxLevel) StartLevel(gLevel + 1);
+}
+
+@method GAContentClass, MSG_GA_LEVEL_MAX
+{
+    StartLevel(sMaxLevel);
+}
+
+@method GAContentClass, MSG_GA_CHOOSE
+{
+    UpdateLevelUI();
+    @call GAChooseDialog::MSG_GEN_INTERACTION_INITIATE();
+}
+
+@method GAContentClass, MSG_GA_GOTO
+{
+    word n = @call GAChooseValue::MSG_GEN_VALUE_GET_INTEGER_VALUE();
+    if (n > sMaxLevel) n = sMaxLevel;
+    StartLevel(n);
+}
+
+@method GAContentClass, MSG_GA_SET_LOOK
+{
+    if (selection < NUM_LOOKS) sLook = (byte) selection;
+    RedrawAll();
+}
+
+@method GAContentClass, MSG_GA_SET_COLORS
+{
+    sRgb = (selection == COL_RGB);
+    RedrawAll();
+}
+
+@method GAContentClass, MSG_GA_SET_OPTS
+{
+    sGrid = (selectedBooleans & OPT_GRID) ? 1 : 0;
+    sSound = (selectedBooleans & OPT_SOUND) ? 1 : 0;
+    RedrawAll();
+}

@@ -1,0 +1,38 @@
+GEOARROWS 1.0 FöR FREEGEOS
+==========================
+
+Denkspiel mit Pfeilen nach dem Vorbild der iPhone-Pfeil-RÑtsel. Jeder Pfeil
+gleitet angeklickt mit der Spitze voran hinaus. Liegt ein anderer Pfeil im
+Weg, stî·t er an und kostet ein Leben. Ziel: alle Pfeile vom Feld schicken.
+
+INSTALLATION
+  geoarrow.geo (oder geoarrowec.geo, die FehlerprÅf-Version) in den Ordner
+  WORLD der FreeGEOS-Installation kopieren, FreeGEOS starten und im
+  GeoManager "GeoArrows" îffnen. Das Fenster startet maximiert; das
+  Spielfeld wÑchst mit der Bildschirm- bzw. Fenstergrî·e.
+
+BEDIENUNG
+  Mausklick auf Pfeil      Pfeil losschicken
+  Pfeiltasten              Auswahlrahmen zeigen und bewegen
+  Leertaste, Eingabe       Pfeil im Rahmen losschicken / weiter
+  T                        Tipp: der nÑchste freie Pfeil wird grÅn
+  R                        Level neu starten
+  N / P                    nÑchstes / voriges Level
+  G                        Raster ein/aus
+  F1                       Hilfe
+
+LEVEL
+  999 Level, jedes lîsbar. Stufen: Leicht (1-9), Mittel (10-29),
+  Hart (30-59), Sehr hart (60-119), Extrem (ab 120). Das Feld wÑchst
+  von 5 x 4 bis 40 x 30 Felder.
+
+MENöS
+  Datei      Info Åber GeoArrows
+  Spiel      Neu starten, Tipp
+  Level      Erstes, Voriges, NÑchstes, Hîchstes, Level wÑhlen
+  Optionen   Pfeile auf Creme / Pfeile auf Mint / Schlangen auf der Wiese,
+             16 Farben / Echtfarben, Raster, Ton an
+
+GEOS.INI  [GeoArrows]  MaxLevel, Level, Aussehen, Farben, Raster, Ton
+
+2026 (c) by Mîllerjaner - Johannes Mîller, Syhra

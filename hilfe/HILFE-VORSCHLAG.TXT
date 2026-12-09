@@ -1,0 +1,46 @@
+GeoArrows - Vorschlag fuer die Hilfe (in GeoWrite setzen, Kontext "TOC",
+Datei "GeoArrows Hilfe" in USERDATA\HELP)
+=====================================================================
+
+GeoArrows
+Das Spielfeld ist voller Pfeile. Schicke sie alle hinaus!
+
+Ziel
+Klicke einen Pfeil an: Er gleitet mit der Spitze voran seinen eigenen Weg
+entlang und fliegt geradeaus in Richtung der Spitze aus dem Feld. Liegt in
+dieser Richtung ein anderer Pfeil, stoesst er an, leuchtet rot auf und
+gleitet zurueck - das kostet ein Leben. Du hast drei Leben je Level.
+Jedes Level ist loesbar; es kommt nur auf die richtige Reihenfolge an.
+
+Tipp
+Kommst du nicht weiter, klicke auf "Tipp" (oder druecke T). Ein Pfeil, der
+gerade frei hinaus kann, wird gruen. Der Tipp kostet nichts.
+
+Steuerung
+  Mausklick auf Pfeil      Pfeil losschicken
+  Pfeiltasten              roten Auswahlrahmen zeigen und bewegen
+  Leertaste oder Eingabe   Pfeil im Rahmen losschicken
+  T                        Tipp
+  R                        Level neu starten
+  N / P                    naechstes / voriges Level
+  G                        Raster (Punkte auf leeren Feldern) ein/aus
+
+Level und Stufen
+Es gibt 999 Level. Das Feld waechst von 5 x 4 auf bis zu 40 x 30 Felder,
+die Pfeile werden laenger, haben mehr Haken und blockieren sich staerker.
+  Leicht      Level 1 bis 9
+  Mittel      Level 10 bis 29
+  Hart        Level 30 bis 59
+  Sehr hart   Level 60 bis 119
+  Extrem      ab Level 120
+Ein geloestes Level schaltet das naechste frei. Unter "Level" kannst du
+jedes freigeschaltete Level waehlen.
+
+Aussehen
+Unter "Optionen" waehlst du zwischen "Pfeile auf Creme", "Pfeile auf Mint"
+und "Schlangen auf der Wiese". "16 Farben" ist fuer einfache Grafikkarten
+gedacht und wird bei 16-Farben-Treibern von selbst gewaehlt.
+
+Bildschirm
+GeoArrows startet maximiert. Das Spielfeld wird immer so gross wie das
+Fenster - auf einem grossen Bildschirm werden die Pfeile also groesser.
