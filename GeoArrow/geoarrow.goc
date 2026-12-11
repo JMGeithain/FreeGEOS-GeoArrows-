@@ -159,6 +159,7 @@
 
 @object GenPrimaryClass GAPrimary = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    HINT_PRIMARY_NO_FILE_MENU;
     GI_comp = @GAGameMenu, @GALevelMenu, @GAOptMenu,
               @GATools, @GAView, @GAAboutDialog, @GAChooseDialog;
     /* moeglichst den ganzen Bildschirm */
