@@ -54,7 +54,7 @@ lösbar – es kommt nur auf die Reihenfolge an.
 | **G** | Raster (Punkte auf leeren Feldern) ein/aus |
 | F1 | Hilfe |
 
-Menüs: **Spiel** (Neu starten, Tipp, Info über GeoArrows, GeoArrows beenden),
+Menüs: **Spiel** (Neu starten, Tipp, Info über GeoArrows, Beende GeoArrows  F3),
 **Level** (Erstes, Voriges, Nächstes, Höchstes, Level wählen …),
 **Optionen** (Aussehen, Farben, Raster, Ton). Darunter die Knopfleiste mit
 **Neu starten**, **Tipp**, **< Voriges Level** und **Nächstes Level >**.
