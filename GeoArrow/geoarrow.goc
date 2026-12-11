@@ -209,7 +209,7 @@
 
 @object GenInteractionClass GAGameMenu = {
     GI_visMoniker = 'S', "Spiel";
-    GI_comp = @GARestartTrigger, @GAHintTrigger, @GAInfoTrigger;
+    GI_comp = @GARestartTrigger, @GAHintTrigger, @GAInfoTrigger, @GAQuitTrigger;
     GII_visibility = GIV_POPUP;
 }
 
@@ -223,6 +223,12 @@
     GI_visMoniker = 'T', "Tipp (T)";
     GTI_destination = @GAContent;
     GTI_actionMsg = MSG_GA_HINT;
+}
+
+@object GenTriggerClass GAQuitTrigger = {
+    GI_visMoniker = "GeoArrows beenden";
+    GTI_destination = @GAApp;
+    GTI_actionMsg = MSG_GEN_APPLICATION_INITIATE_UI_QUIT;
 }
 
 /* ---------- Level ---------- */
