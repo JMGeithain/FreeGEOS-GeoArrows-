@@ -169,13 +169,7 @@
     ATTR_GEN_HELP_CONTEXT = "TOC";
 }
 
-/* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
-
-@object GenInteractionClass GAFileMenu = {
-    GI_comp = @GAInfoTrigger;
-    GII_visibility = GIV_POPUP;
-    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
-}
+/* Info-Fenster und Info-Menueintrag */
 
 @object GenTriggerClass GAInfoTrigger = {
     GI_visMoniker = 'I', "Info \237ber GeoArrows";
@@ -226,7 +220,7 @@
 }
 
 @object GenTriggerClass GAQuitTrigger = {
-    GI_visMoniker = "GeoArrows beenden";
+    GI_visMoniker = "Beende GeoArrows  F3";
     GTI_destination = @GAApp;
     GTI_actionMsg = MSG_GEN_APPLICATION_INITIATE_UI_QUIT;
 }
