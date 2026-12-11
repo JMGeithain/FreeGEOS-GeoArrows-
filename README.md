@@ -53,6 +53,7 @@ lösbar – es kommt nur auf die Reihenfolge an.
 | **N** / **P** | nächstes (wenn freigeschaltet) / voriges Level |
 | **G** | Raster (Punkte auf leeren Feldern) ein/aus |
 | F1 | Hilfe |
+| F3 | GeoArrows beenden |
 
 Menüs: **Spiel** (Neu starten, Tipp, Info über GeoArrows, Beende GeoArrows  F3),
 **Level** (Erstes, Voriges, Nächstes, Höchstes, Level wählen …),
