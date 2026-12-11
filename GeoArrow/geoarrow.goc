@@ -1452,6 +1452,11 @@ FireAt(sword r, sword c)
                 HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
             }
             return;
+        case VC_F3:
+            if (flags & CF_FIRST_PRESS) {
+                @call GAApp::MSG_GEN_APPLICATION_INITIATE_UI_QUIT();
+            }
+            return;
         }
     } else {
         switch (lo) {
