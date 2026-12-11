@@ -159,7 +159,7 @@
 
 @object GenPrimaryClass GAPrimary = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
-    GI_comp = @GAFileMenu, @GAGameMenu, @GALevelMenu, @GAOptMenu,
+    GI_comp = @GAGameMenu, @GALevelMenu, @GAOptMenu,
               @GATools, @GAView, @GAAboutDialog, @GAChooseDialog;
     /* moeglichst den ganzen Bildschirm */
     HINT_DISPLAY_MAXIMIZED_ON_STARTUP;
@@ -209,7 +209,7 @@
 
 @object GenInteractionClass GAGameMenu = {
     GI_visMoniker = 'S', "Spiel";
-    GI_comp = @GARestartTrigger, @GAHintTrigger;
+    GI_comp = @GARestartTrigger, @GAHintTrigger, @GAInfoTrigger;
     GII_visibility = GIV_POPUP;
 }
 
