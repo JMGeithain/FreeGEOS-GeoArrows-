@@ -20,6 +20,31 @@
  *
  ***********************************************************************/
 
+/* So liest sich diese Datei:
+ * 1. Konstanten und die beiden eigenen Klassen (Prozess und Spielfeld).
+ * 2. Ressourcen und Oberflaeche als @object-Beschreibungen: Anwendung,
+ *    Menues, Knoepfe, Ansicht und Inhalt. Hier steht nur, was es gibt;
+ *    das Verhalten kommt weiter unten in den @method-Abschnitten.
+ * 3. Globaler Spielzustand, dann Klang und Programmstart/-ende mit den
+ *    Einstellungen aus der GEOS.INI.
+ * 4. Farben und Zeichenhelfer, Aufteilung des Fensters, Zeichnen von
+ *    Pfeilen/Schlangen, Anzeige oben und Erfolgskasten.
+ * 5. Ablauf (Level starten, Pfeil losschicken, Tipp, Auswahlrahmen)
+ *    und zuletzt die Nachrichten des Spielfelds: Groesse, Zeichnen,
+ *    Timer, Maus, Tastatur und die Menue-/Optionsnachrichten.
+ * Der eigentliche Ablauf beginnt bei MSG_GEN_PROCESS_OPEN_APPLICATION
+ * (Start) und MSG_GA_RESTART/StartLevel (erstes Level). Die reine
+ * Spiellogik (Level erzeugen, freie Bahn, Tipp) steht in galogic.h;
+ * diese Datei kuemmert sich um Oberflaeche, Zeichnen und Animation.
+ * In GEOS laeuft fast alles ueber Nachrichten (MSG_...): @method ist
+ * der Empfaenger, @call ruft ein Objekt und wartet auf die Antwort,
+ * @send stellt die Nachricht nur zu, @callsuper gibt sie an die
+ * Oberklasse weiter.
+ */
+
+/* stdapp.goh: Grundklassen der Anwendung, helpCC.goh: Hilfe.
+ * timer/string/input/initfile/sound sind die C-Schnittstellen zu
+ * Timer, Zeichenketten, Tastaturcodes, GEOS.INI und Klang. */
 @include <stdapp.goh>
 @include <Objects/helpCC.goh>
 #include <timer.h>
@@ -34,28 +59,40 @@
  *              Konstanten
  ***********************************************************************/
 
+/* Name der Hilfedatei und Abschnitt in der GEOS.INI, in dem
+ * Fortschritt und Einstellungen stehen (siehe Start/Ende). */
 #define HELP_FILE   "GeoArrows Hilfe"
 #define INI_CAT     "GeoArrows"
 
+/* Farbmodus: 16-Farben-Palette oder Echtfarben (RGB). Die Werte sind
+ * zugleich die Kennungen der beiden Eintraege im Optionen-Menue. */
 #define COL_16      0
 #define COL_RGB     1
 
+/* Die drei Aussehen; die Werte sind zugleich Menue-Kennungen und
+ * Zeilenindex in der Farbtabelle colTab weiter unten. */
 #define LOOK_CREAM  0               /* Pfeile auf Creme */
 #define LOOK_MINT   1               /* Pfeile auf Mint */
 #define LOOK_SNAKE  2               /* Schlangen auf der Wiese */
 #define NUM_LOOKS   3
 
+/* Bits fuer die beiden Schalter im Optionen-Menue: die Boolean-Gruppe
+ * meldet die Auswahl als Bitmaske, darum Zweierpotenzen. */
 #define OPT_GRID    1
 #define OPT_SOUND   2
 
+/* Leben je Level; die Anzeige oben zeichnet genau so viele Symbole. */
 #define START_LIVES 3
 
+/* Spielzustand (sState): normal spielen, Animation laeuft, Level
+ * geschafft oder Leben alle. Maus/Tastatur werten ihn aus. */
 /* Spielzustand */
 #define ST_PLAY     0
 #define ST_ANIM     1               /* ein Pfeil gleitet */
 #define ST_WON      2
 #define ST_LOST     3
 
+/* Klaenge; die Reihenfolge muss zu sndTab weiter unten passen. */
 /* Klaenge */
 #define SND_GO      0
 #define SND_BUMP    1
@@ -64,6 +101,9 @@
 #define SND_HINT    4
 #define NUM_SND     5
 
+/* Logische Farben: der Zeichen-Code nennt nur diese Rollen, colTab
+ * uebersetzt sie je Aussehen in Palette bzw. RGB. CL_SN1 bis CL_SN1+4
+ * sind die fuenf Schlangenfarben, darum NUM_CL = 22. */
 /* logische Farben */
 #define CL_BG       0
 #define CL_LINE     1
@@ -89,10 +129,17 @@
  *              Klassen
  ***********************************************************************/
 
+/* Eigene Prozessklasse (das Programm selbst). Sie empfaengt nur die
+ * Klang-Nachricht, damit das Abspielen im Prozess-Thread laeuft;
+ * Start und Ende stehen bei den geerbten MSG_GEN_PROCESS_... unten. */
 @class GAProcessClass, GenProcessClass;
     @message void MSG_GA_SOUND(word snd);
 @endc;
 
+/* Eigene Klasse des Spielfeld-Inhalts (VisContent). Alle eigenen
+ * Nachrichten an das Spielfeld: Timer-Tick, Neustart, Tipp, Level-
+ * wechsel und die drei Optionen. Die letzten drei tragen die
+ * Standard-Parameter der Menue-Gruppen (Auswahl bzw. Bitmaske). */
 @class GAContentClass, VisContentClass;
     @message void MSG_GA_TICK();
     @message void MSG_GA_RESTART();
@@ -108,6 +155,8 @@
     @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_GA_SET_OPTS;
 @endc;
 
+/* Klassendeklarationen fuer den GOC-Compiler; neverSaved heisst, der
+ * Prozesszustand wird nicht in einer Datei gespeichert. */
 @classdecl GAProcessClass, neverSaved;
 @classdecl GAContentClass;
 
@@ -115,6 +164,10 @@
  *              Programmsymbol, Texte
  ***********************************************************************/
 
+/* Anwendungs-Ressource: das Anwendungsobjekt mit seinen Symbolen in
+ * allen Groessen (Text, gross, klein, winzig, Mini). GI_comp ist das
+ * Hauptfenster, die GCN-Liste meldet es als Fenster des Programms,
+ * ATTR_GEN_HELP_FILE nennt die Hilfedatei fuer F1. */
 @start AppResource;
 
 @object GenApplicationClass GAApp = {
@@ -130,16 +183,23 @@
 
 @end AppResource;
 
+/* Symbole als eigene Daten-Ressource: Programmsymbol und Logo fuer
+ * das Info-Fenster, aus den eingebundenen .goh-Dateien. */
 @start ICONRESOURCE, data;
 @include "gaicon.goh"
 @include "galogo.goh"
 @end ICONRESOURCE;
 
+/* Alle Texte, die der Zeichen-Code selbst ausgibt, als Chunks in
+ * einer Daten-Ressource; so lassen sie sich im ResEdit uebersetzen.
+ * Menue-Texte stehen dagegen direkt bei den Objekten unten. */
 @start StringsUI, data;
 
 /* Alle sichtbaren Texte - im ResEdit uebersetzbar.
  * \237 = ue, \212 = ae, \232 = oe (oktal) */
 @chunk char StrLevel[]      = "Level ";
+/* Die fuenf Stufennamen in einer Zeichenkette, mit | getrennt;
+ * Field() weiter unten holt den passenden Teil heraus. */
 @chunk char StrStages[]     = "Leicht|Mittel|Hart|Sehr hart|Extrem";
 @chunk char StrArrows[]     = "Pfeile: ";
 @chunk char StrOf[]         = " von ";
@@ -155,8 +215,17 @@
  *              Oberflaeche
  ***********************************************************************/
 
+/* Oberflaeche: alle sichtbaren Objekte in der Ressource Interface.
+ * Ein @object beschreibt Klasse, Beschriftung, Kinder (GI_comp),
+ * Ziel und Nachricht eines Knopfs usw.; GEOS erzeugt daraus beim
+ * Start die echten Objekte. */
 @start Interface;
 
+/* Hauptfenster: Kinder sind die drei Menues, die Knopfleiste, die
+ * Spielfeld-Ansicht und die beiden Dialoge. Kein Datei-Menue,
+ * Tastatur-Suchpfad an (Tasten gehen ans Spielfeld), Hilfe-Kontext
+ * TOC. Start maximiert; die 80-Prozent-Groesse ist die Vorgabe fuer
+ * den nicht maximierten Zustand. */
 @object GenPrimaryClass GAPrimary = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
     HINT_PRIMARY_NO_FILE_MENU;
@@ -172,6 +241,8 @@
 
 /* Info-Fenster und Info-Menueintrag */
 
+/* Menueeintrag, der das Info-Fenster oeffnet: Ziel ist der Dialog,
+ * die Nachricht MSG_GEN_INTERACTION_INITIATE zeigt ihn an. */
 @object GenTriggerClass GAInfoTrigger = {
     GI_visMoniker = 'I', "Info \237ber GeoArrows";
     GTI_destination = @GAAboutDialog;
@@ -180,6 +251,8 @@
 }
 
 /* Info-Fenster wie bei GeoMoorhuhn lite, Rechner, Metronom, GeoBounce */
+/* Info-Dialog: modal (blockiert das Hauptfenster), wird nur ueber
+ * den Menueeintrag geoeffnet, Kinder zentriert untereinander. */
 @object GenInteractionClass GAAboutDialog = {
     GI_visMoniker = "Info \237ber GeoArrows";
     GI_comp = @GAAboutLine1, @GAAboutLine2, @GAAboutLogoGlyph,
@@ -188,6 +261,8 @@
     GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
+/* Die Zeilen des Info-Fensters als reine Beschriftungen (Glyphs),
+ * dazwischen das Logo; der OK-Knopf schliesst den Dialog. */
 @object GenGlyphClass GAAboutLine1 = { GI_visMoniker = "GeoArrows"; }
 @object GenGlyphClass GAAboutLine2 = { GI_visMoniker = "Version 1.0"; }
 @object GenGlyphClass GAAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
@@ -202,12 +277,16 @@
 
 /* ---------- Spiel ---------- */
 
+/* Menue Spiel als Popup; die Eintraege schicken ihre Nachricht an
+ * das Spielfeld (GAContent), nur Beenden geht an die Anwendung. */
 @object GenInteractionClass GAGameMenu = {
     GI_visMoniker = 'S', "Spiel";
     GI_comp = @GARestartTrigger, @GAHintTrigger, @GAInfoTrigger, @GAQuitTrigger;
     GII_visibility = GIV_POPUP;
 }
 
+/* Jeder Trigger: Beschriftung mit Schnellbuchstabe, Zielobjekt und
+ * die Nachricht, die beim Anklicken dorthin geht. */
 @object GenTriggerClass GARestartTrigger = {
     GI_visMoniker = 'N', "Neu starten (R)";
     GTI_destination = @GAContent;
@@ -228,6 +307,9 @@
 
 /* ---------- Level ---------- */
 
+/* Menue Level: erstes/voriges/naechstes/hoechstes Level und der
+ * Dialog zur freien Wahl. Ob Vor/Zurueck erlaubt ist, pruefen die
+ * Empfaenger bzw. UpdateLevelUI graut die Eintraege aus. */
 @object GenInteractionClass GALevelMenu = {
     GI_visMoniker = 'L', "Level";
     GI_comp = @GALvFirst, @GALvPrev, @GALvNext, @GALvMax, @GALvChoose;
@@ -260,6 +342,10 @@
     HINT_TRIGGER_BRINGS_UP_WINDOW;
 }
 
+/* Dialog Level waehlen: Zahlenfeld plus Spielen-Knopf. Minimum,
+ * Maximum und Wert stehen hier nur als Startwert 1; UpdateLevelUI
+ * setzt Maximum (freigeschaltet) und aktuelles Level neu. Der Knopf
+ * meldet MSG_GA_GOTO ans Spielfeld und schliesst den Dialog. */
 /* Level waehlen: nur bis zum hoechsten freigeschalteten */
 @object GenInteractionClass GAChooseDialog = {
     GI_visMoniker = "Level w\212hlen";
@@ -285,12 +371,18 @@
 
 /* ---------- Optionen ---------- */
 
+/* Menue Optionen mit drei Gruppen: Aussehen und Farben als
+ * Einfachauswahl (Item-Gruppen), Raster/Ton als Schalter
+ * (Boolean-Gruppe). Jede Aenderung meldet die Gruppe mit ihrer
+ * applyMsg ans Spielfeld; die Kennungen sind die Konstanten oben. */
 @object GenInteractionClass GAOptMenu = {
     GI_visMoniker = 'O', "Optionen";
     GI_comp = @GALookGroup, @GAColorGroup, @GAOptGroup;
     GII_visibility = GIV_POPUP;
 }
 
+/* Aussehen-Gruppe: Auswahl startet auf Creme und wird beim
+ * Programmstart aus der GEOS.INI gesetzt. */
 @object GenInteractionClass GALookGroup = {
     GI_comp = @GALookList;
     GII_visibility = GIV_SUB_GROUP;
@@ -314,6 +406,8 @@
     GII_identifier = LOOK_SNAKE;
 }
 
+/* Farben-Gruppe: Startauswahl Echtfarben, wird beim Start an
+ * Einstellung bzw. Bildschirm angepasst. */
 @object GenInteractionClass GAColorGroup = {
     GI_comp = @GAColorList;
     GII_visibility = GIV_SUB_GROUP;
@@ -333,6 +427,8 @@
     GII_identifier = COL_RGB;
 }
 
+/* Schalter-Gruppe: Startauswahl nur Ton (OPT_SOUND); Raster ist aus.
+ * Gemeldet wird die Bitmaske der gesetzten Schalter. */
 @object GenBooleanGroupClass GAOptGroup = {
     GI_comp = @GAGridBool, @GASoundBool;
     GBGI_selectedBooleans = OPT_SOUND;
@@ -350,6 +446,8 @@
 
 /* ---------- Knopfleiste ---------- */
 
+/* Knopfleiste unter den Menues, waagerecht und zentriert; die Knoepfe
+ * senden dieselben Nachrichten wie die Menueeintraege. */
 @object GenInteractionClass GATools = {
     GI_comp = @GAToolRestart, @GAToolHint, @GAToolPrev, @GAToolNext;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
@@ -377,6 +475,11 @@
     GTI_actionMsg = MSG_GA_LEVEL_NEXT;
 }
 
+/* Die Ansicht (GenView) fuellt den Rest des Fensters und zeigt den
+ * Inhalt GAContent. Sie kann den Tastaturfokus bekommen und meldet
+ * alle Tasten weiter (GVA_SEND_ALL_KBD_CHARS), damit Buchstaben wie
+ * T, R, N ankommen. Mindest- und Anfangsgoesse in Bildpunkten;
+ * Fokus und Ziel starten auf dieser Ansicht. */
 /* ---------- Spielfeld: so gross wie das Fenster ---------- */
 
 @object GenViewClass GAView = {
@@ -394,6 +497,9 @@
 
 @end Interface;
 
+/* Der Inhalt selbst in eigener Ressource; er ist immer genauso
+ * gross wie die Ansicht, darum waechst das Spielfeld mit dem Fenster
+ * und MSG_META_CONTENT_VIEW_SIZE_CHANGED meldet jede neue Groesse. */
 @start Content;
 
 /* Inhalt immer so gross wie die Ansicht */
@@ -407,6 +513,13 @@
  *              Zustand
  ***********************************************************************/
 
+/* Globaler Zustand statt Instanzdaten: es gibt nur ein Spielfeld,
+ * also genuegen dateiweite Variablen. sMaxLevel ist das hoechste
+ * freigeschaltete Level (aus der GEOS.INI), sState der Spielzustand,
+ * sLives die restlichen Leben, sLook/sRgb/sGrid/sSound die Optionen.
+ * sHint ist der gruen markierte Tipp-Pfeil (-1 = keiner), sCurShown
+ * und sCurR/sCurC der Tastatur-Auswahlrahmen (Zeile/Spalte),
+ * sReady sagt, ob schon ein Level erzeugt wurde. */
 static word    sMaxLevel = 1;       /* hoechstes freigeschaltetes Level */
 static byte    sState = ST_PLAY;
 static byte    sLives = START_LIVES;
@@ -419,12 +532,26 @@ static Boolean sCurShown;           /* Tastatur-Rahmen */
 static sword   sCurR, sCurC;
 static Boolean sReady;              /* Level erzeugt */
 
+/* Bildaufbau, von Layout() berechnet: vw/vh Groesse der Ansicht in
+ * Bildpunkten, hudH Hoehe der Anzeige oben, pitch Zellgroesse,
+ * bx0/by0 linke obere Ecke des Felds. curGs ist der GState (der
+ * Zeichen-Kontext mit Farben, Schrift usw.), in den gerade gezeichnet
+ * wird; alle Zeichenhelfer benutzen ihn und erwarten, dass er gesetzt
+ * ist. Er gehoert dem Aufrufer (MSG_VIS_DRAW bzw. BeginDirect). */
 /* Bildaufbau */
 static sword   vw, vh;              /* Groesse der Ansicht */
 static sword   hudH;                /* Anzeige oben */
 static sword   pitch, bx0, by0;     /* Zellgroesse, Feld links oben */
 static GStateHandle curGs;
 
+/* Animation des gleitenden Pfeils: animA ist der Pfeil (-1 = keiner),
+ * pathR/pathC sein Weg als Zeilen/Spalten (erst seine eigenen Zellen
+ * vom Schwanz zur Spitze, dann geradeaus weiter), animLen seine
+ * Laenge in Zellen. animPos sagt, wie viele Schritte er schon
+ * gerueckt ist, animTarget das Ziel, animSpeed die Schrittweite je
+ * Timer-Tick. animPhase: 0 hin, 1 rot leuchten, 2 zurueck;
+ * animFlash zaehlt die Leucht-Ticks, animExit heisst, die Bahn ist
+ * frei und er fliegt hinaus, animHeadDir seine Flugrichtung. */
 /* Animation */
 static sword   animA = -1;          /* gleitender Pfeil */
 static sword   pathR[MAXPATH], pathC[MAXPATH];
@@ -435,19 +562,32 @@ static byte    animFlash;
 static Boolean animExit;            /* fliegt hinaus */
 static word    animHeadDir;
 
+/* Timer fuer die Animation: sTimerPending verhindert doppelte
+ * Timer, sTimer/sTimerId sind Handle und Kennung zum Anhalten. */
 static Boolean sTimerPending;
 static TimerHandle sTimer;
 static word    sTimerId;
 
+/* Klang-Handles, von SoundInit angelegt und im Prozess-Thread
+ * abgespielt; NullHandle heisst: dieser Klang steht nicht bereit. */
 /* Klang (Prozess-Thread) */
 static MemHandle hSnd[NUM_SND];
 
+/* STR(@Chunk) holt den Textzeiger eines Chunks aus der Ressource
+ * StringsUI. Gueltig, weil die Ressource beim Start gesperrt wird
+ * (MemLock) und bis zum Ende gesperrt bleibt. */
 #define STR(o)  ((char *) LMemDeref(o))
 
 /***********************************************************************
  *              Klang
  ***********************************************************************/
 
+/* Die fuenf Klaenge als kleine Tonfolgen: Instrument waehlen
+ * (ChangeEnvelope), Ton an, DeltaTick wartet so viele Klang-Ticks,
+ * Ton aus, am Ende GE_END_OF_SONG. Losfliegen: zwei helle Toene
+ * aufwaerts; Anstossen: zwei tiefe abwaerts; Erfolg: Dreiklang plus
+ * hoher Ton, laenger; Verloren: drei Toene abwaerts; Tipp: zwei
+ * helle Toene. Die genauen Tick-Werte sind reine Gestaltung. */
 static const word sndGo[] = {
     ChangeEnvelope(0, IP_WOODBLOCK, IT_STANDARD_TABLE),
     VoiceOn(0, HIGH_C, DYNAMIC_MF), DeltaTick(2), VoiceOff(0),
@@ -482,14 +622,20 @@ static const word sndHint[] = {
     General(GE_END_OF_SONG)
 };
 
+/* Tabelle in der Reihenfolge der SND_-Konstanten, damit Snd(SND_...)
+ * direkt den passenden Klang findet. */
 static const word * const sndTab[NUM_SND] = {
     sndGo, sndBump, sndWon, sndLost, sndHint
 };
 
+/* SoundInit: legt fuer jeden Klang ein Musik-Handle an (hSnd).
+ * Eingabe ist sndTab; schlaegt das Anlegen fehl, bleibt NullHandle
+ * und der Klang wird spaeter still uebersprungen. Kein Rueckgabewert. */
 static void
 SoundInit(void)
 {
     word i;
+    /* Alle Klaenge der Reihe nach anmelden. */
     for (i = 0; i < NUM_SND; i++) {
         if (SoundAllocMusic(sndTab[i], 1, &hSnd[i]) != SOUND_ERROR_NO_ERRORS) {
             hSnd[i] = NullHandle;
@@ -497,10 +643,13 @@ SoundInit(void)
     }
 }
 
+/* SoundExit: stoppt und gibt alle angelegten Klaenge frei und setzt
+ * die Handles auf NullHandle. Gegenstueck zu SoundInit beim Ende. */
 static void
 SoundExit(void)
 {
     word i;
+    /* Nur wirklich angelegte Handles anfassen. */
     for (i = 0; i < NUM_SND; i++) {
         if (hSnd[i]) {
             SoundStopMusic(hSnd[i]);
@@ -510,16 +659,28 @@ SoundExit(void)
     }
 }
 
+/* MSG_GA_SOUND an den Prozess: spielt Klang snd ab, wenn Ton an ist,
+ * die Nummer gueltig ist und das Handle bereitsteht. Laeuft im
+ * Prozess-Thread, damit das Spielfeld nicht auf den Klang wartet.
+ * Veraendert nur den Klangzustand, keine Rueckgabe. */
 @method GAProcessClass, MSG_GA_SOUND
 {
     word i;
+    /* Ton aus, Nummer ausserhalb oder Klang fehlt: nichts tun. */
     if (!sSound || snd >= NUM_SND || !hSnd[snd]) return;
+    /* Erst alles Laufende stoppen, damit sich Klaenge nicht
+     * ueberlagern, dann den neuen starten. SP_GAME, die 8 und
+     * EOSF_UNLOCK sind feste Abspiel-Parameter von GEOS; ihre genaue
+     * Bedeutung steht nicht im Code. */
     for (i = 0; i < NUM_SND; i++) {
         if (hSnd[i]) SoundStopMusic(hSnd[i]);
     }
     SoundPlayMusic(hSnd[snd], SP_GAME, 8, EOSF_UNLOCK);
 }
 
+/* Snd: Kurzform fuer alle Aufrufer im Spiel. Schickt MSG_GA_SOUND mit
+ * der Klangnummer an den Prozess (@send stellt nur zu, wartet nicht).
+ * Ob wirklich etwas erklingt, entscheidet der Empfaenger. */
 static void
 Snd(word snd)
 {
@@ -530,6 +691,11 @@ Snd(word snd)
  *              Prozess: Start, Ende, Einstellungen
  ***********************************************************************/
 
+/* Programmstart: liest Fortschritt und Einstellungen aus der
+ * GEOS.INI, meldet die Klaenge an, laesst die Oberklasse das Fenster
+ * aufbauen, stellt die Menues auf die gelesenen Werte ein und startet
+ * per MSG_GA_RESTART das erste Level. Veraendert fast alle globalen
+ * Zustandsvariablen. Keine Rueckgabe. */
 @method GAProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 {
     DisplayScheme ds;
@@ -537,29 +703,49 @@ Snd(word snd)
     word          w;
     Boolean       colKnown;
 
+    /* Text-Ressource fuer die ganze Laufzeit sperren, damit die
+     * Zeiger aus STR() gueltig bleiben; Entsperren beim Ende.
+     * InitFileReadInteger liefert 0 bei Erfolg: !... heisst also
+     * gelesen. Jeder Wert wird auf seinen gueltigen Bereich
+     * geprueft, sonst bleibt der Startwert stehen. */
     MemLock(OptrToHandle(@StrLevel));       /* Texte fuer die ganze Laufzeit */
     if (!InitFileReadInteger(INI_CAT, "MaxLevel", &w) && w >= 1 && w <= MAXLEVEL) {
         sMaxLevel = w;
     }
+    /* Startlevel ist das hoechste freigeschaltete, ausser die INI
+     * nennt ein zuletzt gespieltes Level innerhalb der Freigabe. */
     gLevel = sMaxLevel;
     if (!InitFileReadInteger(INI_CAT, "Level", &w) && w >= 1 && w <= sMaxLevel) {
         gLevel = w;
     }
+    /* Aussehen, Raster und Ton uebernehmen, falls vorhanden. */
     if (!InitFileReadInteger(INI_CAT, "Aussehen", &w) && w < NUM_LOOKS) sLook = (byte) w;
     if (!InitFileReadInteger(INI_CAT, "Raster", &w)) sGrid = (w != 0);
     if (!InitFileReadInteger(INI_CAT, "Ton", &w)) sSound = (w != 0);
+    /* Farben gesondert merken: war der Eintrag da (colKnown), gilt
+     * er; sonst entscheidet unten der Bildschirmtyp. */
     colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
     if (colKnown) sRgb = (w != 0);
+    /* Klaenge anmelden, dann die Oberklasse Fenster und Oberflaeche
+     * aufbauen lassen (@callsuper). Erst danach lassen sich die
+     * Menue-Objekte per @call einstellen. */
     SoundInit();
 
     @callsuper();
 
     /* Bei 16 Farben (oder weniger) gleich "16 Farben" waehlen */
+    /* Ohne INI-Eintrag: Bildschirmklasse aus dem Anzeigeschema
+     * herausloesen (Bits maskieren und schieben). Nur bei 256 Farben,
+     * 256 Graustufen oder Echtfarben bleibt es bei RGB, sonst wird
+     * auf die 16-Farben-Palette umgeschaltet. */
     if (!colKnown) {
         @call GAApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
         dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
         if (dc != DC_COLOR_8 && dc != DC_GRAY_8 && dc != DC_CF_RGB) sRgb = 0;
     }
+    /* Menues auf die gelesenen Werte stellen, ohne dass dabei die
+     * Aenderungs-Nachrichten ans Spielfeld ausgeloest werden
+     * (FALSE bzw. 0 als zweiter Parameter), und erstes Level starten. */
     @call GAColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
                                     sRgb ? COL_RGB : COL_16, FALSE);
     @call GALookList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sLook, FALSE);
@@ -568,13 +754,20 @@ Snd(word snd)
     @send GAContent::MSG_GA_RESTART();
 }
 
+/* Programmende: haelt einen noch laufenden Animations-Timer an,
+ * gibt die Klaenge frei, schreibt Fortschritt und Einstellungen in
+ * die GEOS.INI zurueck, entsperrt die Text-Ressource und gibt die
+ * Nachricht an die Oberklasse weiter, deren Ergebnis zurueckgeht. */
 @method GAProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
 {
+    /* Timer nur anhalten, wenn wirklich einer aussteht. */
     if (sTimerPending) {
         TimerStop(sTimer, sTimerId);
         sTimerPending = FALSE;
     }
     SoundExit();
+    /* Dieselben Schluessel wie beim Lesen; InitFileCommit schreibt
+     * die Aenderungen endgueltig in die Datei. */
     InitFileWriteInteger(INI_CAT, "MaxLevel", sMaxLevel);
     InitFileWriteInteger(INI_CAT, "Level", gLevel);
     InitFileWriteInteger(INI_CAT, "Aussehen", sLook);
@@ -590,8 +783,15 @@ Snd(word snd)
  *              Farben
  ***********************************************************************/
 
+/* Ab hier liegt der Zeichen-Code in einem eigenen Codesegment
+ * (DrawCode), damit der Linker ihn getrennt ablegen kann; am Ende
+ * der Zeichen-Abschnitte wird mit code_seg() zurueckgeschaltet. */
 #pragma code_seg("DrawCode")
 
+/* Farbtabelle: je Aussehen und logischer Farbe (CL_...) ein Eintrag
+ * aus Paletten-Index fuer 16 Farben und R,G,B fuer Echtfarben. Die
+ * Reihenfolge der Zeilen entspricht den CL_-Konstanten; die letzten
+ * fuenf Eintraege jeder Gruppe sind die Schlangenfarben. */
 /* je Aussehen: Index (16 Farben), R, G, B */
 static const byte colTab[NUM_LOOKS][NUM_CL][4] = {
     {   /* Pfeile auf Creme */
@@ -659,14 +859,19 @@ static const byte colTab[NUM_LOOKS][NUM_CL][4] = {
     }
 };
 
+/* GArea: setzt die Fuellfarbe (fuer Rechtecke, Dreiecke, Ellipsen)
+ * im aktuellen GState auf die logische Farbe c, je nach Modus als
+ * RGB oder Paletten-Index. Nutzt sLook/sRgb/curGs, keine Rueckgabe. */
 static void
 GArea(byte c)
 {
+    /* Eintrag der aktuellen Aussehen-Zeile holen und uebertragen. */
     const byte *e = colTab[sLook][c];
     if (sRgb) GrSetAreaColor(curGs, CF_RGB, e[1], e[2], e[3]);
     else GrSetAreaColor(curGs, CF_INDEX, e[0], 0, 0);
 }
 
+/* GText: wie GArea, aber fuer die Textfarbe. */
 static void
 GText(byte c)
 {
@@ -675,6 +880,7 @@ GText(byte c)
     else GrSetTextColor(curGs, CF_INDEX, e[0], 0, 0);
 }
 
+/* GLine: wie GArea, aber fuer die Linienfarbe (Auswahlrahmen). */
 static void
 GLine(byte c)
 {
@@ -683,6 +889,10 @@ GLine(byte c)
     else GrSetLineColor(curGs, CF_INDEX, e[0], 0, 0);
 }
 
+/* Font: stellt Schriftart (URW Sans) und Groesse size in Punkten im
+ * GState ein und schaltet Fettschrift je nach bold ein oder aus.
+ * MakeWWFixed macht aus der ganzen Zahl den Festkomma-Wert, den
+ * GEOS fuer Schriftgroessen erwartet. */
 static void
 Font(word size, Boolean bold)
 {
@@ -691,32 +901,48 @@ Font(word size, Boolean bold)
     else GrSetTextStyle(curGs, 0, TS_BOLD);
 }
 
+/* UtoA: schreibt die Zahl v als Dezimaltext ohne Vorzeichen nach buf
+ * und gibt die Stellenzahl zurueck. buf muss gross genug sein.
+ * Verfahren: Ziffern rueckwaerts in t sammeln (Rest durch 10), dann
+ * umgedreht kopieren; die do-Schleife macht aus 0 die Ziffer 0.
+ * t hat 6 Plaetze, mehr als die hoechstens 5 Stellen eines word. */
 static word
 UtoA(word v, char *buf)
 {
     char t[6];
     word n = 0, i;
+    /* Ziffern von hinten nach vorne erzeugen. */
     do {
         t[n++] = (char) ('0' + v % 10);
         v /= 10;
     } while (v);
+    /* In richtiger Reihenfolge kopieren und mit 0 abschliessen. */
     for (i = 0; i < n; i++) buf[i] = t[n - 1 - i];
     buf[n] = 0;
     return n;
 }
 
+/* Field: liefert einen Zeiger auf das n-te Feld (ab 0) einer mit |
+ * getrennten Zeichenkette und seine Laenge in len. Es wird nichts
+ * kopiert und kein Abschlusszeichen gesetzt, darum brauchen die
+ * Aufrufer die Laenge. Ist n zu gross, landet man am Stringende. */
 /* n-tes Feld aus "a|b|c" */
 static const char *
 Field(const char *s, word n, word *len)
 {
+    /* n Trennzeichen ueberspringen. */
     while (n && *s) {
         if (*s++ == '|') n--;
     }
+    /* Laenge bis zum naechsten Trennzeichen oder Stringende zaehlen. */
     *len = 0;
     while (s[*len] && s[*len] != '|') (*len)++;
     return s;
 }
 
+/* TextCentered: zeichnet len Zeichen von s so, dass der Text um die
+ * Mitte cx zentriert ist; y geht unveraendert an GrDrawText. Die
+ * Breite misst GrTextWidth mit der gerade eingestellten Schrift. */
 static void
 TextCentered(sword cx, sword y, const char *s, word len)
 {
@@ -724,6 +950,10 @@ TextCentered(sword cx, sword y, const char *s, word len)
     GrDrawText(curGs, cx - (sword) (w / 2), y, s, len);
 }
 
+/* Clamp: begrenzt v auf den Bereich lo bis hi und gibt den Wert
+ * zurueck. Setzt lo <= hi voraus. Ueberall fuer Groessen benutzt,
+ * die mit dem Fenster wachsen, aber nicht beliebig gross/klein
+ * werden duerfen. */
 static sword
 Clamp(sword v, sword lo, sword hi)
 {
@@ -734,21 +964,37 @@ Clamp(sword v, sword lo, sword hi)
  *              Aufteilung des Fensters
  ***********************************************************************/
 
+/* Layout: teilt die Ansicht in Anzeige oben (hudH) und Spielfeld
+ * und berechnet Zellgroesse pitch sowie Feld-Ecke bx0/by0 aus vw/vh
+ * und der Feldgroesse gCols/gRows aus galogic.h. Wird bei jeder
+ * Groessenaenderung und jedem Levelstart gerufen. Keine Rueckgabe. */
 static void
 Layout(void)
 {
     sword aw, ah, pw, ph;
 
+    /* Vor dem ersten Level ist die Feldgroesse noch unbekannt,
+     * dann erst die Level-Parameter holen. */
     if (!gCols) LevelParams(gLevel);
+    /* Anzeige oben: ein Elftel der Hoehe, aber 30 bis 72 Punkte.
+     * Darunter bleibt ah fuer das Feld; 16 bzw. 14 Punkte sind der
+     * Rand links/rechts bzw. oben/unten, mindestens 40 Punkte
+     * bleiben immer, damit die Rechnung nie negativ wird. Die
+     * genauen Randwerte sind Gestaltung, ohne weitere Herkunft. */
     hudH = Clamp(vh / 11, 30, 72);
     aw = vw - 16;
     ah = vh - hudH - 14;
     if (aw < 40) aw = 40;
     if (ah < 40) ah = 40;
     pw = aw / (sword) gCols;
+    /* Zellgroesse aus Breite und Hoehe getrennt rechnen und die
+     * kleinere nehmen, damit das Feld ganz hineinpasst; begrenzt
+     * auf 4 bis 52 Punkte je Zelle. */
     ph = ah / (sword) gRows;
     pitch = Clamp(pw < ph ? pw : ph, 4, 52);
     bx0 = (vw - pitch * (sword) gCols) / 2;
+    /* Feld waagerecht zentrieren; senkrecht unter der Anzeige
+     * (7 Punkte Abstand) im restlichen Platz zentrieren. */
     by0 = hudH + 7 + (ah - pitch * (sword) gRows) / 2;
 }
 
@@ -756,6 +1002,11 @@ Layout(void)
  *              Zeichnen: Pfeile und Schlangen
  ***********************************************************************/
 
+/* Tri: fuellt ein Dreieck um die Mitte cx/cy in Richtung d
+ * (0 rechts, 1 hoch, 2 links, 3 runter, siehe galogic.h): Spitze im
+ * Abstand tip, Grundlinie im Abstand base, halbe Breite w. Die
+ * Richtungsvektoren dirDC/dirDR geben die Achse, vertauscht und mit
+ * Vorzeichen die Senkrechte dazu. Farbe vorher mit GArea setzen. */
 /* Dreieck: Spitze tip, Grundlinie bei base, halbe Breite w, Richtung d */
 static void
 Tri(sword cx, sword cy, word d, sword tip, sword base, sword w)
@@ -763,17 +1014,24 @@ Tri(sword cx, sword cy, word d, sword tip, sword base, sword w)
     Point p[3];
     sword dx = dirDC[d], dy = dirDR[d];
 
+    /* Spitze, dann die beiden Ecken der Grundlinie links/rechts. */
     p[0].P_x = cx + dx * tip;           p[0].P_y = cy + dy * tip;
     p[1].P_x = cx + dx * base - dy * w; p[1].P_y = cy + dy * base + dx * w;
     p[2].P_x = cx + dx * base + dy * w; p[2].P_y = cy + dy * base - dx * w;
     GrFillPolygon(curGs, ODD_EVEN, p, 3);
 }
 
+/* Arm: fuellt einen Streifen der Dicke t von der Zellmitte cx/cy bis
+ * zum Zellrand in Richtung d; x/y ist die linke obere Zellecke.
+ * Der Streifen beginnt schon h = t/2 vor der Mitte, damit er die
+ * Mitte ueberdeckt und Anschluesse keine Luecke lassen. */
 /* Streifen der Breite t von der Zellmitte bis zum Rand in Richtung d */
 static void
 Arm(sword x, sword y, sword cx, sword cy, word d, sword t)
 {
     sword h = t / 2, p = pitch;
+    /* Je Richtung ein Rechteck: rechts, hoch, links, sonst runter.
+     * GrFillRect bekommt linke/obere und rechte/untere Ecke. */
     switch (d) {
     case 0: GrFillRect(curGs, cx - h, cy - h, x + p, cy - h + t); break;
     case 1: GrFillRect(curGs, cx - h, y, cx - h + t, cy - h + t); break;
@@ -782,6 +1040,9 @@ Arm(sword x, sword y, sword cx, sword cy, word d, sword t)
     }
 }
 
+/* Body: wie Arm, aber der Schlangenkoerper-Streifen beginnt genau
+ * in der Zellmitte, weil dort eine runde Ellipse darueberliegt und
+ * die Biegung rund macht. */
 /* Schlangenkoerper: Streifen ab der Zellmitte bis zum Rand - die runde
  * Mitte darueber macht die Biegungen rund */
 static void
@@ -796,6 +1057,8 @@ Body(sword x, sword y, sword cx, sword cy, word d, sword t)
     }
 }
 
+/* Seg: wie Arm, aber nur len Punkte lang ab der Zellmitte statt bis
+ * zum Rand; fuer den Schaft zwischen Mitte und Pfeilspitze. */
 /* Streifen der Breite t von der Zellmitte, len Punkte lang in Richtung d */
 static void
 Seg(sword cx, sword cy, word d, sword len, sword t)
@@ -809,6 +1072,12 @@ Seg(sword cx, sword cy, word d, sword len, sword t)
     }
 }
 
+/* Piece: zeichnet ein einzelnes Stueck eines Pfeils oder einer
+ * Schlange in der Zelle mit linker oberer Ecke x/y, in der logischen
+ * Farbe col. prev/next sagen, woher das vorige und wohin das naechste
+ * Stueck geht (Richtung + 1, 0 = keins); head markiert die Spitze
+ * bzw. den Schlangenkopf. Alles bleibt in der Zelle, darum kann die
+ * Animation Zelle fuer Zelle neu zeichnen. Nutzt pitch/sLook/curGs. */
 /*
  * Ein Stueck Pfeil (oder Schlange) in der Zelle x/y.
  * prev = Richtung zur vorigen Zelle + 1 (0 = Schwanz),
@@ -819,32 +1088,51 @@ Seg(sword cx, sword cy, word d, sword len, sword t)
 static void
 Piece(sword x, sword y, word prev, word next, Boolean head, byte col)
 {
+    /* Zellgroesse p, Mitte cx/cy; hd ist die Richtung zum naechsten
+     * Stueck ohne das +1 (nur gueltig, wenn next gesetzt ist). */
     sword p = pitch, cx = x + p / 2, cy = y + p / 2, t, r, w, e, pr;
     word  hd = next - 1, d;
 
+    /* Farbe setzen, dann Pfeil- und Schlangen-Zeichnung trennen. */
     GArea(col);
     if (sLook != LOOK_SNAKE) {
+        /* Pfeil: Strichdicke t etwa ein Neuntel der Zelle, 2 bis 6
+         * Punkte. Arme zum vorigen und (ausser am Kopf) zum
+         * naechsten Stueck, dazu ein Quadrat in der Mitte, damit
+         * Biegungen geschlossen aussehen. */
         t = Clamp(p / 9, 2, 6);
         if (prev) Arm(x, y, cx, cy, prev - 1, t);
         if (!head && next) Arm(x, y, cx, cy, hd, t);
         GrFillRect(curGs, cx - t / 2, cy - t / 2, cx - t / 2 + t, cy - t / 2 + t);
+        /* Kopf: Dreieckspitze kurz vor dem Zellrand. w halbe Breite
+         * (ein Fuenftel der Zelle, 3 bis 12), e Laenge der Spitze
+         * (zwei Fuenftel, 3 bis 22), r Abstand der Spitze von der
+         * Mitte, bei groesseren Zellen 2 Punkte vor dem Rand. */
         if (head) {
             /* Spitze: kleines Dreieck kurz vor dem Zellrand */
             w = Clamp(p / 5, 3, 12);
             e = Clamp(p * 2 / 5, 3, 22);
             r = p / 2 - (p >= 12 ? 2 : 0);          /* Abstand der Spitze */
             Tri(cx, cy, hd, r, r - e, w);
+            /* Schaft von der Mitte bis zur Grundlinie der Spitze;
+             * ein Pfeil aus nur einer Zelle bekommt noch einen
+             * kurzen Schwanz entgegen der Flugrichtung. */
             if (r - e > 0) Seg(cx, cy, hd, r - e + 1, t);   /* Schaft bis zum Dreieck */
             if (!prev) Arm(x, y, cx, cy, OPP(hd), t);
         }
         return;
     }
+    /* Schlange: Koerperdicke t ist 70 Prozent der Zelle, mindestens
+     * 3 Punkte, r ihr halber Wert fuer die runden Stuecke. Arme wie
+     * beim Pfeil, nur dicker und mit runder Mitte. */
     /* Schlange: dicker Koerper, runder Kopf mit Augen, spitzer Schwanz */
     t = (p * 7) / 10;
     if (t < 3) t = 3;
     r = t / 2;
     if (prev) Body(x, y, cx, cy, prev - 1, t);
     if (!head && next) Body(x, y, cx, cy, hd, t);
+        /* Schwanzstueck (kein voriges, kein Kopf): spitzes Dreieck
+         * entgegen der Laufrichtung plus runde Mitte. */
     if (!prev && !head) {
         /* Schwanz: Spitze zeigt vom Kopf weg */
         d = OPP(hd);
@@ -853,9 +1141,16 @@ Piece(sword x, sword y, word prev, word next, Boolean head, byte col)
         GArea(col);
         return;
     }
+        /* Kopf: runde Ellipse, etwas groesser als der Koerper
+         * (Radius e, zwei Fuenftel der Zelle, 3 bis 40). */
     if (head) {
         e = Clamp(p * 2 / 5, 3, 40);            /* Kopf etwas groesser */
         GrFillEllipse(curGs, cx - e, cy - e, cx + e, cy + e);
+            /* Augen nur, wenn die Zelle gross genug ist (ab 10
+             * Punkten): zwei weisse Kreise mit schwarzer Pupille,
+             * seitlich versetzt und etwas in Blickrichtung; die
+             * Pupille sitzt noch weiter vorn. w Augenradius,
+             * pr Pupillenradius, s = -1/+1 fuer die beiden Seiten. */
         if (p >= 10) {
             w = Clamp(p / 6, 1, 14);            /* Augenradius */
             pr = Clamp(w / 2, 1, 7);
@@ -873,9 +1168,13 @@ Piece(sword x, sword y, word prev, word next, Boolean head, byte col)
         }
         return;
     }
+    /* Normales Koerperstueck: runde Mitte ueber den Armen. */
     GrFillEllipse(curGs, cx - r, cy - r, cx - r + t, cy - r + t);
 }
 
+/* ArrowCol: logische Farbe des Pfeils a. Der Tipp-Pfeil hat immer
+ * Vorrang; bei Schlangen wechselt die Farbe mit a modulo 5 durch
+ * die fuenf Schlangenfarben, sonst die normale Pfeilfarbe. */
 static byte
 ArrowCol(word a)
 {
@@ -884,26 +1183,42 @@ ArrowCol(word a)
     return CL_LINE;
 }
 
+/* DrawCell: zeichnet die Zelle in Zeile r, Spalte c komplett neu:
+ * Grund, gegebenenfalls das liegende Pfeilstueck oder Rasterpunkt
+ * und den Tastatur-Rahmen. Der gerade gleitende Pfeil wird hier
+ * ausgelassen, ihn zeichnet DrawMoving an seiner neuen Lage. */
 /* Zelle neu: Grund, Rasterpunkt, liegendes Pfeilstueck, Rahmen */
 static void
 DrawCell(sword r, sword c)
 {
+    /* Bildpunkt-Ecke der Zelle und ihr Index im Feld (IDX aus
+     * galogic.h: Zeile mal Spaltenzahl plus Spalte). */
     sword x = bx0 + c * pitch, y = by0 + r * pitch, d;
     word  idx = IDX(r, c), a, info;
 
+    /* Erst die ganze Zelle mit der Grundfarbe fuellen, damit alte
+     * Reste verschwinden. */
     GArea(CL_BG);
     GrFillRect(curGs, x, y, x + pitch, y + pitch);
+    /* owner sagt, welcher Pfeil hier liegt (Nummer + 1, 0 = leer).
+     * Liegt einer und gleitet er nicht gerade, sein Stueck aus den
+     * Richtungen in cinfo zeichnen (CI_PREV/CI_NEXT/CI_HEAD). */
     a = owner[idx];
     if (a && (sword) (a - 1) != animA) {
         info = cinfo[idx];
         Piece(x, y, CI_PREV(info), CI_NEXT(info), (info & CI_HEAD) != 0,
               ArrowCol(a - 1));
+        /* Leere Zelle und Raster an: kleiner Punkt in der Mitte,
+         * Groesse ein Zehntel der Zelle, 1 bis 4 Punkte Halbmass. */
     } else if (sGrid) {
         d = Clamp(pitch / 10, 1, 4);
         GArea(CL_DOT);
         GrFillRect(curGs, x + pitch / 2 - d, y + pitch / 2 - d,
                    x + pitch / 2 + d, y + pitch / 2 + d);
     }
+    /* Tastatur-Rahmen um diese Zelle: Rechteck 1 Punkt eingerueckt,
+     * bei grossen Zellen 2 Punkte dick, danach Linienbreite zurueck
+     * auf 1, damit nichts anderes dicker gezeichnet wird. */
     if (sCurShown && r == sCurR && c == sCurC) {
         GLine(CL_CURSOR);
         GrSetLineWidth(curGs, MakeWWFixed(pitch >= 16 ? 2 : 1));
@@ -912,6 +1227,11 @@ DrawCell(sword r, sword c)
     }
 }
 
+/* DrawMoving: zeichnet Stueck j des gleitenden Pfeils an seiner
+ * aktuellen Lage, falls es gerade zum Pfeil gehoert und auf dem Feld
+ * liegt. j ist der Index im Weg pathR/pathC; die Lage im Pfeil ist
+ * k = j - animPos (0 = Schwanz). Nach dem Anstossen (Phase ab 1 und
+ * kein Hinausflug) wird er in der Warnfarbe gezeichnet. */
 /* Stueck j des gleitenden Pfeils (wenn es gerade dazugehoert) */
 static void
 DrawMoving(word j)
@@ -920,10 +1240,14 @@ DrawMoving(word j)
     word  prev = 0, next;
     Boolean head;
 
+    /* Ausserhalb des Pfeils oder schon/noch ausserhalb des Felds:
+     * nichts zu zeichnen. */
     if (k < 0 || k >= (sword) animLen) return;
     if (!OnBoard(pathR[j], pathC[j])) return;
     x = bx0 + pathC[j] * pitch;
     y = by0 + pathR[j] * pitch;
+    /* Richtungen zum vorigen und naechsten Wegpunkt bestimmen; am
+     * Kopf zeigt next in Flugrichtung statt zum naechsten Punkt. */
     if (k > 0) prev = DirTo(pathR[j], pathC[j], pathR[j - 1], pathC[j - 1]) + 1;
     head = (k == (sword) animLen - 1);
     if (head) next = animHeadDir + 1;
@@ -932,6 +1256,11 @@ DrawMoving(word j)
           (animPhase >= 1 && !animExit) ? CL_BAD : ArrowCol(animA));
 }
 
+/* DrawArrowCells: zeichnet alle Zellen des Pfeils a neu, etwa wenn
+ * er als Tipp gruen wird oder die Markierung verschwindet. Die
+ * Zellenliste kommt aus galogic.h (ArrowCells), Indizes werden in
+ * Zeile/Spalte zurueckgerechnet. Entfernte Pfeile werden ueber-
+ * sprungen (Alive). */
 static void
 DrawArrowCells(word a)
 {
@@ -943,6 +1272,9 @@ DrawArrowCells(word a)
 
 /* ---------- Anzeige oben ---------- */
 
+/* Life: zeichnet ein Lebenssymbol der Groesse s an x/y: Herz bei
+ * Schlangen, Tropfen sonst; on = noch vorhandenes Leben, sonst die
+ * blasse Farbe. Aus Ellipsen und einem Dreieck zusammengesetzt. */
 /* Leben: Tropfen (Pfeile) oder Herz (Schlangen), s = Groesse */
 static void
 Life(sword x, sword y, sword s, Boolean on)
@@ -950,7 +1282,10 @@ Life(sword x, sword y, sword s, Boolean on)
     Point p[3];
     sword r = s / 2;
 
+    /* Farbe nach vorhanden/verloren, dann Form je Aussehen. */
     GArea(on ? CL_LIFE : CL_LIFEOFF);
+        /* Herz: zwei Kreise oben nebeneinander, darunter ein
+         * Dreieck zur unteren Spitze; r ist ein Viertel von s. */
     if (sLook == LOOK_SNAKE) {
         r = s / 4;
         GrFillEllipse(curGs, x, y, x + 2 * r + 1, y + 2 * r + 1);
@@ -959,6 +1294,8 @@ Life(sword x, sword y, sword s, Boolean on)
         p[1].P_x = x + 4 * r; p[1].P_y = y + r + 1;
         p[2].P_x = x + 2 * r; p[2].P_y = y + s;
         GrFillPolygon(curGs, ODD_EVEN, p, 3);
+        /* Tropfen: Kreis unten (Radius drei Achtel von s) und
+         * Dreieck zur Spitze oben in der Mitte. */
     } else {
         r = s * 3 / 8;
         GrFillEllipse(curGs, x + s / 2 - r, y + s - 2 * r, x + s / 2 + r, y + s);
@@ -969,6 +1306,11 @@ Life(sword x, sword y, sword s, Boolean on)
     }
 }
 
+/* PaintHud: zeichnet die Anzeige oben neu (0 bis hudH): Leben links,
+ * Level und Stufe in der Mitte, Pfeilzahl und Fortschrittsbalken
+ * rechts. Nutzt sLives, gLevel, nAlive/nArrows und die Texte aus
+ * StringsUI. Wird bei jedem Levelwechsel und nach jedem Schuss
+ * gerufen, damit Zahlen und Leben stimmen. */
 static void
 PaintHud(void)
 {
@@ -977,6 +1319,9 @@ PaintHud(void)
     const char *s;
     sword       f1, f2, ls, x, bw, bh, by;
 
+    /* Streifen mit Grundfarbe loeschen, Trennlinie 2 Punkte hoch
+     * unten darueber. f1/f2 sind die Schriftgroessen fuer Level
+     * bzw. Stufe und Pfeilzahl, Anteile von hudH mit Grenzen. */
     GArea(CL_BG);
     GrFillRect(curGs, 0, 0, vw, hudH);
     GArea(CL_DOT);
@@ -984,12 +1329,18 @@ PaintHud(void)
     f1 = Clamp(hudH * 9 / 20, 13, 34);
     f2 = Clamp(hudH * 5 / 16, 10, 22);
 
+    /* Leben links: Symbole der Groesse ls mit einem Drittel ls
+     * Abstand, senkrecht fast mittig; vorhandene in Farbe, die
+     * verlorenen blass. */
     /* Leben links */
     ls = Clamp(hudH * 11 / 20, 12, 40);
     for (i = 0; i < START_LIVES; i++) {
         Life(10 + i * (ls + ls / 3), (hudH - ls) / 2 - 1, ls, i < sLives);
     }
 
+    /* Mitte: Text Level plus Zahl zusammensetzen und gross/fett
+     * zentriert zeichnen, darunter der Stufenname aus der mit |
+     * getrennten Liste (LevelStage aus galogic.h waehlt das Feld). */
     /* Level und Stufe in der Mitte */
     strcpy(buf, STR(@StrLevel));
     n = strlen(buf);
@@ -1002,6 +1353,8 @@ PaintHud(void)
     GText(CL_STAGE);
     TextCentered(vw / 2, hudH / 2 + 2, s, len);
 
+    /* Rechts: Pfeile: noch da von gesamt als Text, rechtsbuendig
+     * ueber dem Balken. Die Textbreite bestimmt die linke Kante. */
     /* rechts: Pfeile und Fortschritt */
     strcpy(buf, STR(@StrArrows));
     n = strlen(buf);
@@ -1014,6 +1367,11 @@ PaintHud(void)
     len = GrTextWidth(curGs, buf, n);
     x = vw - 12 - (sword) len;
     GrDrawText(curGs, x, hudH / 2 - f2 - 1, buf, n);
+    /* Fortschrittsbalken: Breite ein Fuenftel der Ansicht (60 bis
+     * 220), Hoehe ein Sechstel der Anzeige (4 bis 10). Erst der
+     * Grund, dann der gefuellte Anteil entfernter Pfeile; die
+     * Rechnung in dword, damit Breite mal Pfeilzahl nicht ueber-
+     * laeuft. Ohne Pfeile bleibt der Balken leer. */
     bw = Clamp(vw / 5, 60, 220);
     bh = Clamp(hudH / 6, 4, 10);
     by = hudH / 2 + 3;
@@ -1027,6 +1385,10 @@ PaintHud(void)
     }
 }
 
+/* PaintBox: zeichnet bei Erfolg oder ohne Leben den Kasten mit
+ * Meldung und Weiter-Hinweis mittig ueber dem Feld; sonst tut die
+ * Funktion nichts. Texte und Farbe haengen von sState ab, beim
+ * letzten Level steht statt naechstes Level noch einmal da. */
 /* Kasten bei Erfolg / ohne Leben */
 static void
 PaintBox(void)
@@ -1034,17 +1396,25 @@ PaintBox(void)
     sword       bw, bh, l, t, f1, f2;
     const char *s1, *s2;
 
+    /* Nur in den beiden Endzustaenden gibt es einen Kasten. */
     if (sState != ST_WON && sState != ST_LOST) return;
+    /* Schriftgroessen als Anteile der Ansichtshoehe mit Grenzen,
+     * Kastenbreite drei Fuenftel der Breite (240 bis 560), Hoehe aus
+     * den Schriften plus Rand; links/oben so, dass er mittig ueber
+     * dem Spielfeld liegt. */
     f1 = Clamp(vh / 18, 16, 36);
     f2 = Clamp(vh / 34, 10, 18);
     bw = Clamp(vw * 3 / 5, 240, 560);
     bh = f1 + f2 * 3 + 24;
     l = (vw - bw) / 2;
     t = by0 + (pitch * (sword) gRows - bh) / 2;
+    /* Erst der Rand als abgerundetes Rechteck, dann die Innen-
+     * flaeche 3 Punkte eingerueckt darueber. */
     GArea(CL_BOXD);
     GrFillRoundRect(curGs, l, t, l + bw, t + bh, 12);
     GArea(CL_BOX);
     GrFillRoundRect(curGs, l + 3, t + 3, l + bw - 3, t + bh - 3, 10);
+    /* Meldung und Hinweistext je nach Ausgang waehlen. */
     if (sState == ST_WON) {
         s1 = STR(@StrWon);
         s2 = (gLevel >= MAXLEVEL) ? STR(@StrLastKey) : STR(@StrWonKey);
@@ -1052,6 +1422,8 @@ PaintBox(void)
         s1 = STR(@StrLost);
         s2 = STR(@StrLostKey);
     }
+    /* Meldung gross und fett (Erfolg in Titelfarbe, Verlust in
+     * Warnfarbe), Hinweis kleiner darunter, beide zentriert. */
     Font(f1, TRUE);
     GText(sState == ST_WON ? CL_TITLE : CL_BAD);
     TextCentered(vw / 2, t + 10, s1, strlen(s1));
@@ -1060,6 +1432,11 @@ PaintBox(void)
     TextCentered(vw / 2, t + 16 + f1 + f2 / 2, s2, strlen(s2));
 }
 
+/* PaintRect: zeichnet den Ausschnitt l/t bis r/b (rechte/untere
+ * Kante ausgeschlossen) neu: Anzeige oben, Raender ums Feld, die
+ * betroffenen Zellen, den gleitenden Pfeil darueber und zuletzt den
+ * Erfolgskasten. Der Clip-Bereich im GState ist schon gesetzt, hier
+ * wird nur entschieden, was ueberhaupt angefasst wird. */
 /* Ausschnitt neu (Clip schon gesetzt) */
 static void
 PaintRect(sword l, sword t, sword r, sword b)
@@ -1067,6 +1444,9 @@ PaintRect(sword l, sword t, sword r, sword b)
     sword rr, c, r0, r1, c0, c1;
     word  j;
 
+    /* Anzeige nur, wenn der Ausschnitt sie beruehrt; die vier
+     * Randstreifen um das Feld mit Grundfarbe fuellen, soweit der
+     * Ausschnitt ueber das Feld hinausreicht. */
     if (t < hudH) PaintHud();
     /* Raender ums Feld */
     GArea(CL_BG);
@@ -1074,20 +1454,30 @@ PaintRect(sword l, sword t, sword r, sword b)
     if (b > by0 + pitch * (sword) gRows) GrFillRect(curGs, 0, by0 + pitch * gRows, vw, vh);
     if (l < bx0) GrFillRect(curGs, 0, by0, bx0, by0 + pitch * gRows);
     if (r > bx0 + pitch * (sword) gCols) GrFillRect(curGs, bx0 + pitch * gCols, by0, vw, by0 + pitch * gRows);
+    /* Noch kein Level erzeugt: Grund ist gezeichnet, mehr nicht.
+     * Sonst den Ausschnitt in Zellen umrechnen und auf das Feld
+     * begrenzen; nur diese Zellen werden neu gezeichnet. */
     if (!sReady) return;
     c0 = Clamp((l - bx0) / pitch, 0, gCols - 1);
     c1 = Clamp((r - bx0) / pitch, 0, gCols - 1);
     r0 = Clamp((t - by0) / pitch, 0, gRows - 1);
     r1 = Clamp((b - by0) / pitch, 0, gRows - 1);
+    /* Zellen zeilenweise neu zeichnen. */
     for (rr = r0; rr <= r1; rr++) {
         for (c = c0; c <= c1; c++) DrawCell(rr, c);
     }
+    /* Gleitenden Pfeil ueber die liegenden Stuecke legen und den
+     * Erfolgskasten, falls vorhanden, ganz obenauf. */
     if (animA >= 0) {
         for (j = animPos; j < (word) animPos + animLen; j++) DrawMoving(j);
     }
     PaintBox();
 }
 
+/* BeginDirect: holt einen eigenen GState fuer das Spielfeld, um
+ * ausserhalb von MSG_VIS_DRAW direkt zu zeichnen (z. B. nach einem
+ * Klick), und legt ihn in curGs. Rueckgabe FALSE, wenn keiner zu
+ * bekommen war; dann zeichnen die Aufrufer nichts. */
 /* Direkt zeichnen (ausserhalb von MSG_VIS_DRAW) */
 static Boolean
 BeginDirect(void)
@@ -1096,6 +1486,8 @@ BeginDirect(void)
     return curGs != NullHandle;
 }
 
+/* EndDirect: gibt den GState aus BeginDirect wieder frei und loescht
+ * curGs, damit kein veraltetes Handle benutzt wird. */
 static void
 EndDirect(void)
 {
@@ -1103,6 +1495,8 @@ EndDirect(void)
     curGs = NullHandle;
 }
 
+/* RedrawAll: zeichnet die ganze Ansicht neu (Anzeige, Feld, Kasten),
+ * etwa nach Levelstart oder Optionswechsel. */
 static void
 RedrawAll(void)
 {
@@ -1112,6 +1506,8 @@ RedrawAll(void)
     }
 }
 
+/* RedrawHud: nur die Anzeige oben neu, etwa nach Leben- oder
+ * Pfeilzahl-Aenderung; das Feld bleibt unberuehrt. */
 static void
 RedrawHud(void)
 {
@@ -1121,6 +1517,8 @@ RedrawHud(void)
     }
 }
 
+/* RedrawArrow: nur die Zellen des Pfeils a neu, etwa fuer die
+ * Tipp-Markierung; der Rest des Felds bleibt stehen. */
 static void
 RedrawArrow(word a)
 {
@@ -1130,6 +1528,8 @@ RedrawArrow(word a)
     }
 }
 
+/* RedrawCell: nur die eine Zelle r/c neu, etwa fuer den
+ * Tastatur-Rahmen beim Bewegen. */
 static void
 RedrawCell(sword r, sword c)
 {
@@ -1139,14 +1539,25 @@ RedrawCell(sword r, sword c)
     }
 }
 
+/* RedrawAnim: zeichnet den gleitenden Pfeil in alter und neuer Lage
+ * neu. oldPos ist die Lage vor diesem Schritt, animPos die neue;
+ * alle Wegpunkte von der kleineren bis zur groesseren Lage plus
+ * Pfeillaenge werden erst als normale Zelle (Grund und liegende
+ * Pfeile) und dann mit dem gleitenden Stueck darueber gezeichnet.
+ * So verschwindet die alte Lage, ohne das ganze Feld zu malen. */
 /* Gleitender Pfeil: alte und neue Lage neu zeichnen */
 static void
 RedrawAnim(sword oldPos)
 {
+    /* Bereich der Wegpunkte bestimmen, der sich geaendert haben
+     * kann: von der frueheren Schwanzlage bis zur spaeteren
+     * Kopflage. */
     sword lo = oldPos < animPos ? oldPos : animPos;
     sword hi = (oldPos > animPos ? oldPos : animPos) + (sword) animLen - 1;
     sword j;
 
+    /* Ohne GState nichts zeichnen; Punkte ausserhalb des Felds
+     * (schon hinausgeflogen) ueberspringen. */
     if (!BeginDirect()) return;
     for (j = lo; j <= hi; j++) {
         if (OnBoard(pathR[j], pathC[j])) {
@@ -1163,6 +1574,11 @@ RedrawAnim(sword oldPos)
  *              Ablauf
  ***********************************************************************/
 
+/* ArmTimer: startet den einmaligen Animations-Timer, der MSG_GA_TICK
+ * ans Spielfeld schickt, falls nicht schon einer aussteht. Jeder
+ * Tick startet den naechsten selbst, bis die Animation fertig ist.
+ * Der Intervallwert 1 ist der kuerzeste Schritt; die genaue Dauer
+ * eines Ticks legt GEOS fest und steht nicht im Code. */
 static void
 ArmTimer(void)
 {
@@ -1173,11 +1589,19 @@ ArmTimer(void)
     }
 }
 
+/* UpdateLevelUI: bringt Level-Dialog und Vor/Zurueck-Knoepfe auf den
+ * aktuellen Stand: Maximum des Zahlenfelds ist das freigeschaltete
+ * Level, Wert ist das aktuelle Level. Naechstes geht nur, wenn ein
+ * hoeheres Level freigeschaltet ist, Voriges nur ab Level 2; sonst
+ * werden Knopf und Menueeintrag ausgegraut. Die Aenderung wird ueber
+ * die UI-Warteschlange verzoegert sichtbar (VUM_DELAYED_VIA_UI_QUEUE). */
 static void
 UpdateLevelUI(void)
 {
+    /* Zahlenfeld des Dialogs begrenzen und auf das Level setzen. */
     @call GAChooseValue::MSG_GEN_VALUE_SET_MAXIMUM(MakeWWFixed(sMaxLevel));
     @call GAChooseValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(gLevel, FALSE);
+    /* Naechstes Level nur freigeben, wenn es freigeschaltet ist. */
     if (gLevel < sMaxLevel) {
         @call GAToolNext::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
         @call GALvNext::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
@@ -1185,6 +1609,7 @@ UpdateLevelUI(void)
         @call GAToolNext::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
         @call GALvNext::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
     }
+    /* Voriges Level nur freigeben, wenn es eins gibt. */
     if (gLevel > 1) {
         @call GAToolPrev::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
         @call GALvPrev::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
@@ -1194,16 +1619,25 @@ UpdateLevelUI(void)
     }
 }
 
+/* StartLevel: erzeugt Level n neu (dieselbe Nummer ergibt immer
+ * dasselbe Feld, siehe Generate in galogic.h), setzt Leben, Zustand,
+ * Tipp und Animation zurueck, stellt den Auswahlrahmen in die Mitte,
+ * rechnet die Aufteilung neu, frischt die Level-Knoepfe auf und
+ * zeichnet alles. Ein laufender Timer wird vorher angehalten. */
 /* Level erzeugen (immer gleich fuer dieselbe Nummer), drei Leben */
 static void
 StartLevel(word n)
 {
+    /* Levelnummer in den gueltigen Bereich 1 bis MAXLEVEL zwingen
+     * und eine laufende Animation sauber abbrechen. */
     if (n < 1) n = 1;
     if (n > MAXLEVEL) n = MAXLEVEL;
     if (sTimerPending) {
         TimerStop(sTimer, sTimerId);
         sTimerPending = FALSE;
     }
+    /* Feld erzeugen und den Spielzustand frisch aufsetzen. Ob der
+     * Auswahlrahmen sichtbar ist, bleibt wie es war. */
     Generate(n);
     sReady = TRUE;
     sLives = START_LIVES;
@@ -1212,11 +1646,17 @@ StartLevel(word n)
     animA = -1;
     sCurR = gRows / 2;
     sCurC = gCols / 2;
+    /* Aufteilung an die neue Feldgroesse anpassen, Knoepfe und
+     * Bild auf den neuen Stand bringen. */
     Layout();
     UpdateLevelUI();
     RedrawAll();
 }
 
+/* ClearHint: loescht die Tipp-Markierung, falls eine gesetzt ist,
+ * und zeichnet den Pfeil in normaler Farbe neu. Die Nummer wird
+ * vorher gemerkt, weil RedrawArrow sie nach dem Loeschen braucht
+ * und ArrowCol schon die normale Farbe liefern soll. */
 static void
 ClearHint(void)
 {
@@ -1227,6 +1667,12 @@ ClearHint(void)
     }
 }
 
+/* Fire: schickt Pfeil a los. Prueft, ob gerade gespielt wird und der
+ * Pfeil noch da ist, loescht einen Tipp, baut den Weg des Pfeils
+ * plus die gerade Verlaengerung vor seiner Spitze in pathR/pathC,
+ * setzt die Animationswerte und startet den Timer. Ob er hinaus-
+ * fliegt oder anstoesst, entscheidet FreeAhead aus galogic.h.
+ * Veraendert sState auf ST_ANIM; der Rest passiert in MSG_GA_TICK. */
 /* Pfeil a losschicken */
 static void
 Fire(word a)
@@ -1234,20 +1680,34 @@ Fire(word a)
     word    cells[MAXLEN], n, i, nfree, d;
     Boolean blocked;
 
+    /* Nur im Spielzustand und nur vorhandene Pfeile losschicken;
+     * ein alter Tipp gilt ab dem ersten Schuss nicht mehr. */
     if (sState != ST_PLAY || !Alive(a)) return;
     ClearHint();
+    /* Zellen des Pfeils vom Schwanz zur Spitze als Weg uebernehmen;
+     * die Indizes werden in Zeile und Spalte zerlegt. */
     n = ArrowCells(a, cells);
     for (i = 0; i < n; i++) {
         pathR[i] = cells[i] / gCols;
         pathC[i] = cells[i] % gCols;
     }
+    /* Freie Zellen vor der Spitze und Flugrichtung holen. Ziel der
+     * Bewegung: bei Blockade nur die freien Zellen, sonst zusaetz-
+     * lich die Pfeillaenge, damit auch der Schwanz das Feld
+     * verlaesst. */
     nfree = FreeAhead(a, &blocked);
     d = HeadDir(a);
     animTarget = nfree + (blocked ? 0 : n);
+    /* Weg geradeaus verlaengern, auch ueber den Feldrand hinaus;
+     * gezeichnet werden spaeter nur die Punkte auf dem Feld. */
     for (i = n; i < n + (word) animTarget; i++) {
         pathR[i] = pathR[i - 1] + dirDR[d];
         pathC[i] = pathC[i - 1] + dirDC[d];
     }
+    /* Animation aufsetzen: Pfeil, Laenge, Richtung, Startlage 0,
+     * Phase hin, kein Leuchten. Die Schrittweite waechst mit der
+     * Weglaenge (1 plus Ziel durch 24), damit lange Fluege nicht
+     * ewig dauern. */
     animA = a;
     animLen = n;
     animHeadDir = d;
@@ -1256,14 +1716,24 @@ Fire(word a)
     animFlash = 0;
     animExit = !blocked;
     animSpeed = 1 + animTarget / 24;
+    /* Zustand auf Animation, bei freier Bahn gleich den Klang,
+     * und den Timer fuer die Schritte starten. */
     sState = ST_ANIM;
     if (animExit) Snd(SND_GO);
     ArmTimer();
 }
 
+/* CheckEnd: prueft nach einer Animation, ob das Level geschafft ist
+ * (kein Pfeil mehr) oder die Leben alle sind, und setzt dann den
+ * Endzustand samt Klang und neuem Bild. Beim Erfolg wird das
+ * naechste Level freigeschaltet, falls es eins gibt und es noch
+ * nicht frei war; der Auswahlrahmen verschwindet. Sonst keine
+ * Aenderung. */
 static void
 CheckEnd(void)
 {
+    /* Alle Pfeile weg: Erfolg, naechstes Level freischalten,
+     * Knoepfe auffrischen, Klang und Kasten zeigen. */
     if (nAlive == 0) {
         sState = ST_WON;
         sCurShown = FALSE;
@@ -1271,6 +1741,7 @@ CheckEnd(void)
         UpdateLevelUI();
         Snd(SND_WON);
         RedrawAll();
+    /* Leben alle, aber noch Pfeile da: verloren, Klang und Kasten. */
     } else if (sLives == 0) {
         sState = ST_LOST;
         Snd(SND_LOST);
@@ -1278,6 +1749,10 @@ CheckEnd(void)
     }
 }
 
+/* Continue: weiter nach dem Endzustand, per Klick oder Taste.
+ * Erfolg startet das naechste Level (am letzten Level dasselbe
+ * noch einmal), Verlust startet dasselbe Level neu. In anderen
+ * Zustaenden passiert nichts. */
 /* nach Erfolg / ohne Leben: weiter */
 static void
 Continue(void)
@@ -1286,14 +1761,22 @@ Continue(void)
     else if (sState == ST_LOST) StartLevel(gLevel);
 }
 
+/* ShowHint: markiert den Pfeil, der als Naechstes frei hinaus kann
+ * (FindHint aus galogic.h), in Tippfarbe und spielt den Tipp-Klang.
+ * Nur im Spielzustand. Ist der Auswahlrahmen sichtbar, springt er
+ * auf die Spitze dieses Pfeils, damit man ihn gleich losschicken
+ * kann. Gibt es keinen Tipp, bleibt alles wie es ist. */
 static void
 ShowHint(void)
 {
     sword a;
+    /* Alten Tipp erst loeschen, dann den neuen suchen. */
     if (sState != ST_PLAY) return;
     ClearHint();
     a = FindHint();
     if (a < 0) return;
+    /* Tipp merken; sichtbaren Rahmen erst an alter Stelle loeschen,
+     * dann auf die Kopfzelle des Pfeils setzen. */
     sHint = a;
     if (sCurShown) {
         sCurShown = FALSE;
@@ -1302,29 +1785,45 @@ ShowHint(void)
         sCurC = aHead[a] % gCols;
         sCurShown = TRUE;
     }
+    /* Pfeil in Tippfarbe neu zeichnen, Rahmen darueber, Klang. */
     RedrawArrow(a);
     if (sCurShown) RedrawCell(sCurR, sCurC);
     Snd(SND_HINT);
 }
 
+/* MoveCursor: zeigt den Tastatur-Auswahlrahmen und bewegt ihn einen
+ * Schritt in Richtung d (0 rechts, 1 hoch, 2 links, 3 runter), am
+ * Feldrand bleibt er stehen. War er noch nicht sichtbar, erscheint
+ * er nur an der gemerkten Stelle, ohne sich zu bewegen; dafuer darf
+ * d auch ein ungueltiger Wert wie 0xFF sein. Erlaubt im Spiel und
+ * waehrend der Animation. */
 static void
 MoveCursor(word d)
 {
+    /* In Endzustaenden keinen Rahmen bewegen. */
     if (sState != ST_PLAY && sState != ST_ANIM) return;
+    /* Sichtbaren Rahmen erst an alter Zelle wegzeichnen, dann die
+     * neue Lage begrenzt auf das Feld berechnen. */
     if (sCurShown) {
         sCurShown = FALSE;
         RedrawCell(sCurR, sCurC);
         sCurR = Clamp(sCurR + dirDR[d], 0, gRows - 1);
         sCurC = Clamp(sCurC + dirDC[d], 0, gCols - 1);
     }
+    /* Rahmen an der (neuen) Stelle zeigen. */
     sCurShown = TRUE;
     RedrawCell(sCurR, sCurC);
 }
 
+/* FireAt: schickt den Pfeil los, der in Zelle r/c liegt; leere
+ * Zellen und Punkte ausserhalb des Felds tun nichts. Gemeinsamer
+ * Einstieg fuer Maus und Tastatur. */
 static void
 FireAt(sword r, sword c)
 {
     word o;
+    /* Ausserhalb oder leer: nichts; sonst Pfeilnummer aus owner
+     * (gespeichert als Nummer + 1) an Fire geben. */
     if (!OnBoard(r, c)) return;
     o = owner[IDX(r, c)];
     if (o) Fire(o - 1);
@@ -1334,15 +1833,24 @@ FireAt(sword r, sword c)
  *              Inhalt: Zeichnen, Groesse, Eingaben
  ***********************************************************************/
 
+/* MSG_META_CONTENT_VIEW_SIZE_CHANGED: die Ansicht hat eine neue
+ * Groesse (viewWidth/viewHeight). Oberklasse zuerst, dann Groesse
+ * merken, Aufteilung neu rechnen und das ganze Fenster fuer ungueltig
+ * erklaeren, damit GEOS es per MSG_VIS_DRAW neu zeichnen laesst.
+ * Dafuer wird kurz ein GState auf das Fenster geholt und wieder
+ * freigegeben. */
 @method GAContentClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
 {
     GStateHandle gs;
 
+    /* Neue Groesse uebernehmen und Feld neu einteilen. */
     @callsuper();
     vw = viewWidth;
     vh = viewHeight;
     Layout();
     /* alles neu - die Zellgroesse hat sich geaendert */
+    /* Alles neu zeichnen lassen, weil sich die Zellgroesse und
+     * damit jede Lage geaendert hat; ohne Fenster noch nichts. */
     if (viewWindow) {
         gs = GrCreateState(viewWindow);
         GrInvalRect(gs, 0, 0, vw, vh);
@@ -1350,16 +1858,26 @@ FireAt(sword r, sword c)
     }
 }
 
+/* MSG_VIS_DRAW: GEOS fordert das Zeichnen an und liefert den GState
+ * gstate mit dem ungueltigen Ausschnitt als Maske. Gezeichnet wird
+ * nur dieser Ausschnitt (PaintRect), der GState-Zustand wird vorher
+ * gesichert und danach wiederhergestellt, curGs danach geloescht.
+ * Weicht die gespeicherte Groesse ab, wird sie erst nachgezogen. */
 @method GAContentClass, MSG_VIS_DRAW
 {
     Rectangle mb;
 
+    /* Groesse aus dem Objekt nachziehen, falls die Aenderungs-
+     * Nachricht noch nicht verarbeitet war. */
     if (pself->VCNI_viewWidth && (pself->VCNI_viewWidth != vw ||
                                   pself->VCNI_viewHeight != vh)) {
         vw = pself->VCNI_viewWidth;
         vh = pself->VCNI_viewHeight;
         Layout();
     }
+    /* Gelieferten GState benutzen, Zustand sichern, Maskenrechteck
+     * holen; rechte/untere Kante sind dort eingeschlossen, darum
+     * plus 1 fuer PaintRect. Leere Maske: nichts zeichnen. */
     curGs = gstate;
     GrSaveState(gstate);
     GrGetMaskBounds(gstate, &mb);
@@ -1370,18 +1888,32 @@ FireAt(sword r, sword c)
     curGs = NullHandle;
 }
 
+/* MSG_GA_TICK: ein Schritt der Pfeil-Animation, vom Timer gerufen.
+ * Phase 0: Pfeil rueckt Richtung Ziel; am Ziel fliegt er entweder
+ * hinaus (Pfeil entfernen, Anzeige neu, Ende pruefen) oder stoesst
+ * an (Leben abziehen, Klang, Phase 1). Phase 1: kurz rot leuchten.
+ * Phase 2: zurueck an die Ausgangslage, dann wieder Spielzustand
+ * und Ende pruefen. Solange die Animation laeuft, startet jeder
+ * Tick den naechsten Timer; am Ende wird keiner mehr gestartet. */
 @method GAContentClass, MSG_GA_TICK
 {
     sword old = animPos;
 
+    /* Dieser Timer ist verbraucht; laeuft keine Animation mehr
+     * (etwa nach Levelwechsel), ist hier Schluss. */
     sTimerPending = FALSE;
     if (sState != ST_ANIM || animA < 0) return;
     switch (animPhase) {
+    /* Hin: einen Schritt weiter, nicht ueber das Ziel hinaus, alte
+     * und neue Lage neu zeichnen. Ziel noch nicht erreicht: naech-
+     * ster Tick. */
     case 0:                                     /* hin */
         animPos += animSpeed;
         if (animPos >= animTarget) animPos = animTarget;
         RedrawAnim(old);
         if (animPos < animTarget) break;
+        /* Hinausgeflogen: Pfeil endgueltig entfernen, zurueck in
+         * den Spielzustand, Anzeige neu und Erfolg pruefen. */
         if (animExit) {
             RemoveArrow(animA);
             animA = -1;
@@ -1390,15 +1922,23 @@ FireAt(sword r, sword c)
             CheckEnd();
             return;
         }
+        /* Angestossen: ein Leben abziehen (nicht unter 0), Klang,
+         * Pfeil in Warnfarbe und Anzeige mit neuem Leben zeigen,
+         * dann in die Leuchtphase. */
         animPhase = 1;                          /* angestossen */
         if (sLives) sLives--;
         Snd(SND_BUMP);
         RedrawAnim(animPos);
         RedrawHud();
         break;
+    /* Rot leuchten: 14 Ticks abwarten, ohne neu zu zeichnen, die
+     * Warnfarbe steht schon; danach zurueckgleiten. */
     case 1:                                     /* rot leuchten */
         if (++animFlash >= 14) animPhase = 2;
         break;
+    /* Zurueck: Schritt fuer Schritt zur Ausgangslage 0. Dort
+     * Animation beenden, Pfeil normal neu zeichnen und pruefen,
+     * ob die Leben alle sind. */
     default:                                    /* zurueck */
         animPos -= animSpeed;
         if (animPos < 0) animPos = 0;
@@ -1411,33 +1951,60 @@ FireAt(sword r, sword c)
         CheckEnd();
         return;
     }
+    /* Animation laeuft noch: naechsten Tick anfordern. */
     ArmTimer();
 }
 
+/* MSG_META_START_SELECT: Mausklick ins Spielfeld an xPosition/
+ * yPosition. Der Klick gilt als verarbeitet und holt den Tastatur-
+ * fokus auf die Ansicht. Im Endzustand geht es mit dem naechsten
+ * bzw. neuen Level weiter, sonst wird der angeklickte Pfeil
+ * losgeschickt; Klicks ueber oder links vom Feld tun nichts,
+ * rechts/unten faengt FireAt ueber die Feldgrenze ab. */
 @method GAContentClass, MSG_META_START_SELECT
 {
     sword x = (sword) xPosition, y = (sword) yPosition;
 
+    /* Klick als verarbeitet melden und Fokus holen, damit die
+     * Tastatur danach hier ankommt. */
     retVal->flags = MRF_PROCESSED;
     @send GAView::MSG_META_GRAB_FOCUS_EXCL();
+    /* Erfolg oder Verlust: Klick bedeutet weiter. */
     if (sState == ST_WON || sState == ST_LOST) {
         Continue();
         return;
     }
+    /* Nur im Spielzustand und im Feld: Bildpunkte in Zeile und
+     * Spalte umrechnen und den Pfeil dort losschicken. */
     if (sState != ST_PLAY || x < bx0 || y < by0) return;
     FireAt((y - by0) / pitch, (x - bx0) / pitch);
 }
 
+/* MSG_META_KBD_CHAR: Tastendruck. character traegt im unteren Byte
+ * das Zeichen bzw. den Steuercode, im oberen die Zeichenklasse;
+ * flags sagt u. a. Loslassen und Zusatztasten. Pfeiltasten bewegen
+ * den Rahmen, Eingabe/Leertaste schicken den Pfeil im Rahmen los
+ * oder gehen im Endzustand weiter, Buchstaben sind die Kurzbefehle
+ * R, T, N, P, G, F1 Hilfe, F3 Beenden. Nicht behandelte Tasten
+ * gehen an die Oberklasse. */
 @method GAContentClass, MSG_META_KBD_CHAR
 {
+    /* Zeichen und Klasse trennen; CS_CONTROL kennzeichnet Steuer-
+     * tasten wie Pfeile, Eingabe und Funktionstasten. */
     byte    lo = (byte) character;
     Boolean ctrl = ((character >> 8) == CS_CONTROL);
 
+    /* Loslassen, reine Zusatztasten und alles mit Alt/Strg nicht
+     * selbst behandeln, sondern der Oberklasse ueberlassen. */
     if ((flags & (CF_RELEASE | CF_STATE_KEY)) ||
         ((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
         @callsuper();
         return;
     }
+    /* Steuertasten: Pfeile bewegen den Rahmen in den Richtungen
+     * 0 bis 3, Eingabe schiesst bzw. geht weiter, F1 oeffnet die
+     * Hilfe und F3 beendet, beide nur beim ersten Druck, damit
+     * Tastenwiederholung sie nicht mehrfach ausloest. */
     if (ctrl) {
         switch (lo) {
         case VC_RIGHT: MoveCursor(0); return;
@@ -1459,6 +2026,11 @@ FireAt(sword r, sword c)
             }
             return;
         }
+    /* Normale Zeichen: Leertaste schiesst bzw. geht weiter oder
+     * zeigt erst den Rahmen (MoveCursor mit 0xFF bewegt nicht).
+     * R Neustart, T Tipp, N/P Levelwechsel nur innerhalb der
+     * Freigabe, G schaltet das Raster um, stellt das Menue nach
+     * und zeichnet alles neu. Gross- und Kleinschreibung gelten. */
     } else {
         switch (lo) {
         case ' ':
@@ -1486,45 +2058,62 @@ FireAt(sword r, sword c)
             return;
         }
     }
+    /* Alles andere der Oberklasse ueberlassen. */
     @callsuper();
 }
 
+/* MSG_GA_RESTART: Menue/Knopf Neu starten und der Start des
+ * Programms; erzeugt das aktuelle Level neu. */
 @method GAContentClass, MSG_GA_RESTART
 {
     StartLevel(gLevel);
 }
 
+/* MSG_GA_HINT: Menue/Knopf Tipp; markiert den naechsten freien
+ * Pfeil (ShowHint). */
 @method GAContentClass, MSG_GA_HINT
 {
     ShowHint();
 }
 
+/* MSG_GA_LEVEL_FIRST: Menue Erstes Level; startet Level 1. */
 @method GAContentClass, MSG_GA_LEVEL_FIRST
 {
     StartLevel(1);
 }
 
+/* MSG_GA_LEVEL_PREV: Menue/Knopf Voriges Level; ein Level zurueck,
+ * aber nicht vor Level 1. */
 @method GAContentClass, MSG_GA_LEVEL_PREV
 {
     if (gLevel > 1) StartLevel(gLevel - 1);
 }
 
+/* MSG_GA_LEVEL_NEXT: Menue/Knopf Naechstes Level; ein Level vor,
+ * aber nur bis zum hoechsten freigeschalteten. */
 @method GAContentClass, MSG_GA_LEVEL_NEXT
 {
     if (gLevel < sMaxLevel) StartLevel(gLevel + 1);
 }
 
+/* MSG_GA_LEVEL_MAX: Menue Hoechstes Level; startet das hoechste
+ * freigeschaltete Level. */
 @method GAContentClass, MSG_GA_LEVEL_MAX
 {
     StartLevel(sMaxLevel);
 }
 
+/* MSG_GA_CHOOSE: Menue Level waehlen; erst Dialogwerte auf den
+ * aktuellen Stand bringen, dann den Dialog anzeigen. */
 @method GAContentClass, MSG_GA_CHOOSE
 {
     UpdateLevelUI();
     @call GAChooseDialog::MSG_GEN_INTERACTION_INITIATE();
 }
 
+/* MSG_GA_GOTO: Spielen-Knopf im Level-Dialog; liest die gewaehlte
+ * Zahl aus dem Zahlenfeld, begrenzt sie auf die Freigabe und
+ * startet dieses Level. Die Untergrenze sichert StartLevel. */
 @method GAContentClass, MSG_GA_GOTO
 {
     word n = @call GAChooseValue::MSG_GEN_VALUE_GET_INTEGER_VALUE();
@@ -1532,18 +2121,26 @@ FireAt(sword r, sword c)
     StartLevel(n);
 }
 
+/* MSG_GA_SET_LOOK: Aussehen im Optionen-Menue gewaehlt; selection
+ * ist die Kennung des Eintrags. Gueltigen Wert uebernehmen und
+ * alles in den neuen Farben neu zeichnen. */
 @method GAContentClass, MSG_GA_SET_LOOK
 {
     if (selection < NUM_LOOKS) sLook = (byte) selection;
     RedrawAll();
 }
 
+/* MSG_GA_SET_COLORS: Farben im Optionen-Menue gewaehlt; Echtfarben
+ * nur bei der RGB-Kennung, sonst 16 Farben. Alles neu zeichnen. */
 @method GAContentClass, MSG_GA_SET_COLORS
 {
     sRgb = (selection == COL_RGB);
     RedrawAll();
 }
 
+/* MSG_GA_SET_OPTS: Raster/Ton-Schalter geaendert; selectedBooleans
+ * ist die Bitmaske der gesetzten Schalter. Beide Werte uebernehmen
+ * und alles neu zeichnen (fuer das Raster noetig). */
 @method GAContentClass, MSG_GA_SET_OPTS
 {
     sGrid = (selectedBooleans & OPT_GRID) ? 1 : 0;
