@@ -21,6 +21,13 @@
  *
  ***********************************************************************/
 
+/* Lesehilfe: Diese Datei kennt nur das Feld und die Pfeile darauf.
+ * Die Oberflaeche (geoarrow.goc) ruft Generate beim Levelstart,
+ * FreeAhead/CanLeave fuer die Fluganimation und RemoveArrow,
+ * wenn ein Pfeil hinaus ist. Gezeichnet wird hier nichts.
+ * Wichtigste Invariante: owner[] und cinfo[] beschreiben dieselbe
+ * Belegung; aTail/aHead/aLen sind nur der schnelle Einstieg in
+ * einen Pfeil, die Kette selbst steht in cinfo[]. */
 #define MAXC        40          /* groesstes Feld 40 x 30 */
 #define MAXR        30
 #define MAXN        (MAXC * MAXR)
@@ -29,6 +36,13 @@
 #define MAXLEVEL    999
 #define MAXPATH     (MAXLEN * 2 + MAXC + 4)
 
+/* Die Obergrenzen sind fest, damit alle Felder statisch bleiben
+ * (kein malloc im Spiel). MAXA = 700 reicht, weil selbst auf dem
+ * groessten Feld (1200 Zellen) jeder Pfeil mindestens eine Zelle
+ * belegt und dichte Level die Pfeile eher laenger machen;
+ * MAXLEN = 48 begrenzt zugleich die Puffer der Oberflaeche.
+ * Woher 40 x 30 als groesstes Feld stammt, ist nicht vermerkt;
+ * es ist der in LevelParams angestrebte Endwert der Kurve. */
 /* Richtungen: 0 rechts, 1 hoch, 2 links, 3 runter */
 static const sbyte dirDR[4] = { 0, -1, 0, 1 };
 static const sbyte dirDC[4] = { 1, 0, -1, 0 };
@@ -41,6 +55,10 @@ static const sbyte dirDC[4] = { 1, 0, -1, 0 };
 #define CI_NEXT(i)  (((i) >> 3) & 7)
 #define CI_HEAD     0x40
 
+/* OPP(d) ist die Gegenrichtung: +2 modulo 4, als & 3 geschrieben,
+ * damit kein teurer Modulo noetig ist. Die Richtungsnummern sind
+ * so gewaehlt (rechts, hoch, links, runter), dass Gegenrichtungen
+ * genau 2 auseinanderliegen und Drehen ein +1/-1 ist. */
 /* Zustand des Levels */
 static word  gLevel = 1;
 static word  gCols, gRows, gN;
@@ -53,6 +71,12 @@ static word  nArrows;           /* gelegt */
 static word  nAlive;            /* noch auf dem Feld */
 static word  nCells;            /* belegte Zellen beim Start */
 
+/* owner[] traegt Pfeilnummer + 1, damit 0 = leer sein kann und
+ * ein frisch genulltes Feld schon gueltig ist. nArrows zaehlt alle
+ * je gelegten Pfeile (auch entfernte), nAlive nur die noch
+ * vorhandenen; FindHint braucht nArrows, weil die Lege-Reihenfolge
+ * die Loesungsreihenfolge ist. nCells ist der Startwert fuer die
+ * Prozentanzeige der Oberflaeche. */
 /* Parameter des Erzeugers */
 static byte  pMinLen, pMaxLen, pTurn, pTurnMod, pMinRay;
 static Boolean pDense;
@@ -61,6 +85,11 @@ static Boolean pDense;
 static dword gSeed;
 
 static word
+/* Die p*-Werte setzt LevelParams je Level neu; der Erzeuger liest
+ * sie nur. pTurn/pTurnMod ist die Abbiege-Wahrscheinlichkeit als
+ * Bruch (pTurn von pTurnMod Faellen), pMinRay die Mindestlaenge
+ * der freien Geraden vor einer neuen Spitze in der strengen
+ * Phase, pDense schaltet das Lueckenschliessen am Ende ein. */
 Rand(void)
 {
     gSeed = gSeed * 1103515245UL + 12345UL;
@@ -68,11 +97,20 @@ Rand(void)
 }
 
 static word
+/* Kleiner Zufallsgenerator (LCG) statt rand(): Das Level soll auf
+ * jedem Rechner und in der Host-Pruefung aus der Levelnummer
+ * allein wiederholbar entstehen. Die Konstanten 1103515245 und
+ * 12345 sind die ueblichen glibc-Werte; genommen werden die hohen
+ * 16 Bit, weil die tiefen Bit eines LCG kurze Perioden haben. */
 RandBelow(word n)
 {
     return n ? (word) (Rand() % n) : 0;
 }
 
+/* RandBelow(0) gibt 0 statt zu teilen; Aufrufer muessen den
+ * Sonderfall leerer Auswahl nicht extra abfangen. Das Ergebnis
+ * ist leicht ungleichmaessig (Modulo), was fuer das Legen von
+ * Pfeilen keine Rolle spielt. */
 #define IDX(r, c)   ((word) (r) * gCols + (word) (c))
 
 static Boolean
@@ -81,6 +119,10 @@ OnBoard(sword r, sword c)
     return r >= 0 && c >= 0 && r < (sword) gRows && c < (sword) gCols;
 }
 
+/* IDX rechnet Zeile/Spalte in den flachen Index von owner[] und
+ * cinfo[] um; OnBoard ist die einzige Randpruefung und arbeitet
+ * mit vorzeichenbehafteten Werten, damit ein Schritt ueber den
+ * Rand als -1 bzw. gCols/gRows auffliegt statt umzubrechen. */
 /* Feldgroesse und Schwierigkeit eines Levels */
 static void
 LevelParams(word lv)
@@ -119,6 +161,15 @@ LevelParams(word lv)
     gN = gCols * gRows;
 }
 
+/* LevelParams ist eine reine Kurve aus der Levelnummer: Bis 29
+ * waechst das Feld langsam (alle zwei Level eine Spalte, alle
+ * drei eine Zeile) und die Pfeile werden laenger; ab 30 ist das
+ * Feld schon gross, dafuer steigen Mindestlaenge, Abbiegen und
+ * pMinRay weiter. Jede Groesse hat eine Kappe, damit hoehere
+ * Level nicht aus den statischen Feldern laufen, sondern nur
+ * dichter werden. Die einzelnen Steigungen sind Erfahrungswerte
+ * ohne vermerkte Herleitung; geprueft wird die Loesbarkeit im
+ * Pruefstand (test/solve.c), nicht die Kurve selbst. */
 /* Stufe fuer die Anzeige: 0 leicht, 1 mittel, 2 hart, 3 sehr hart, 4 extrem */
 static word
 LevelStage(word lv)
@@ -132,6 +183,9 @@ LevelStage(word lv)
 
 /* ---------- Erzeuger ---------- */
 
+/* LevelStage fasst die Levelnummer nur fuer die Anzeige in fuenf
+ * Stufen zusammen; die eigentliche Schwierigkeit steckt in
+ * LevelParams. Die Grenzen 10/30/60/120 sind Anzeige-Werte. */
 static word  wR[MAXLEN + 2], wC[MAXLEN + 2];   /* Zellen des Laufs */
 static word  wLen;
 static dword gTries, gStrict;
@@ -153,6 +207,9 @@ RayFree(sword r, sword c, word d, Boolean strict)
 }
 
 static word
+/* DirTo sagt, in welcher Richtung (r1,c1) von (r0,c0) aus liegt.
+ * Aufrufer geben immer Nachbarzellen; bei gleichen Zellen kaeme
+ * 3 (runter) heraus, dieser Fall kommt im Erzeuger nicht vor. */
 DirTo(sword r0, sword c0, sword r1, sword c1)
 {
     if (c1 > c0) return 0;
@@ -190,6 +247,14 @@ Commit(word hdir)
 
 /* Flugrichtung eines Pfeils */
 static word
+/* Commit schreibt einen fertigen Lauf in owner[]/cinfo[]: Jede
+ * Zelle bekommt die Richtung zum Vorgaenger und zum Nachfolger
+ * (jeweils +1, damit 0 = kein Vorgaenger am Schwanz bedeutet).
+ * Nur die Spitzenzelle traegt CI_HEAD und als Nachfolger-Richtung
+ * die Flugrichtung - bei mehr als einer Zelle ist das die
+ * Richtung vom vorletzten zum letzten Punkt, beim Einzelpfeil
+ * der uebergebene hdir-Wert. Erst danach zaehlt der Pfeil als
+ * gelegt (nArrows++), seine Nummer ist der alte nArrows-Wert. */
 HeadDir(word a)
 {
     return CI_NEXT(cinfo[aHead[a]]) - 1;
@@ -198,6 +263,8 @@ HeadDir(word a)
 /* Hoechste Pfeilnummer + 1, deren Spitze (aus beliebiger Entfernung) auf
  * die Zelle zeigt; 0 = keine */
 static word
+/* HeadDir liest die Flugrichtung aus der Spitzenzelle zurueck;
+ * sie steht nirgends sonst, damit es nur eine Wahrheit gibt. */
 HeadsAt(sword r, sword c)
 {
     word  d, best = 0, idx, i;
@@ -226,6 +293,12 @@ HeadsAt(sword r, sword c)
  * sie zielt. Spaetere Pfeile fliegen frueher, ihre Gerade muss frei
  * bleiben; fruehere fliegen nach diesem. */
 static void
+/* HeadsAt schaut von einer freien Zelle in alle vier Richtungen
+ * und merkt die hoechste Pfeilnummer, deren Spitze auf diese
+ * Zelle zielt. Hoechste Nummer heisst: zuletzt gelegt, fliegt
+ * also zuerst. ExtendTails benutzt das als Schranke - eine Zelle
+ * darf nur an einen Pfeil wachsen, der spaeter fliegt als alle
+ * Spitzen, die auf sie zielen, sonst versperrte sie deren Gerade. */
 ExtendTails(void)
 {
     Boolean chg;
@@ -262,6 +335,12 @@ ExtendTails(void)
 
 /* Luecken schliessen: Pfeile aus zwei Zellen oder nur einer Spitze */
 static void
+/* ExtendTails laesst Schwaenze in freie Nachbarzellen wachsen,
+ * bis sich nichts mehr aendert (do/while). Die neue Zelle wird
+ * Schwanz (kein Vorgaenger, Nachfolger ist der alte Schwanz),
+ * der alte Schwanz bekommt seinen Vorgaenger nachgetragen.
+ * Pro Zelle und Durchlauf waechst hoechstens ein Pfeil, damit
+ * zwei Schwaenze nicht dieselbe Zelle beanspruchen. */
 FillGaps(void)
 {
     word  idx, d;
@@ -301,6 +380,12 @@ FillGaps(void)
 }
 
 static void
+/* FillGaps setzt in Luecken noch kleine Pfeile: bevorzugt einen
+ * Zweierpfeil (Schwanz hier, Spitze daneben oder umgekehrt),
+ * sonst einen Einzelpfeil. Entscheidend ist immer RayFree: Auch
+ * diese spaeten Pfeile muessen ihre Gerade frei haben, damit die
+ * Loesbarkeits-Invariante aus dem Dateikopf erhalten bleibt.
+ * Commit(0) bei Zweierpfeilen: hdir wird dann nicht gebraucht. */
 Generate(word lv)
 {
     word   i, idx, target, dir, k, nd, j, t;
@@ -389,6 +474,22 @@ Generate(word lv)
 
 /* Zellen eines Pfeils (Schwanz ... Spitze) in out[]; Anzahl zurueck */
 static word
+/* Generate baut ein Level in drei Schritten: erst zufaellige
+ * Laeufe legen (jeder nur, wenn die Gerade vor einer seiner
+ * beiden Enden frei ist - notfalls umgedreht), dann bei dichten
+ * Leveln Luecken schliessen und Schwaenze wachsen lassen, zuletzt
+ * Zaehler fuer die Anzeige setzen. Der Startwert des Zufalls
+ * haengt nur an der Levelnummer (2654435761 ist die uebliche
+ * Knuth-Konstante zum Verteilen, 0x2b5d ein fester Zusatz), darum
+ * ist jedes Level auf jedem Rechner dasselbe.
+ * Die Versuchsgrenze gTries = 32 je Zelle verhindert, dass ein
+ * fast volles Feld endlos weiterprobiert; im letzten Viertel
+ * (gStrict) faellt die Mindest-Strahl-Laenge, damit auch der
+ * Rest des Feldes noch gefuellt wird. Beides sind Erfahrungswerte.
+ * Waerend ein Lauf waechst, sind seine Zellen mit 0xFFFF in
+ * owner[] markiert, damit er sich nicht selbst kreuzt; vor der
+ * RayFree-Pruefung wird die Markierung kurz entfernt und fuer
+ * die Selbstkreuzungs-Pruefung wieder gesetzt. */
 ArrowCells(word a, word *out)
 {
     word  idx = aTail[a], n = 0, d;
@@ -403,6 +504,10 @@ ArrowCells(word a, word *out)
 
 /* Freie Zellen vor der Spitze; *blocked = TRUE, wenn ein Pfeil im Weg ist */
 static word
+/* ArrowCells folgt der cinfo-Kette vom Schwanz zur Spitze und
+ * sammelt die Zellen fuer Zeichnen und Entfernen. Die
+ * MAXLEN-Schranke ist eine Notbremse gegen eine beschaedigte
+ * Kette, im Normalfall endet die Kette an CI_HEAD. */
 FreeAhead(word a, Boolean *blocked)
 {
     word  h = aHead[a], d = HeadDir(a), n = 0;
@@ -423,6 +528,10 @@ FreeAhead(word a, Boolean *blocked)
 }
 
 static Boolean
+/* FreeAhead zaehlt die freien Zellen vor der Spitze und meldet
+ * getrennt, ob ein Pfeil im Weg steht: Die Oberflaeche braucht
+ * beides - die Zahl fuer die Flugstrecke, blocked fuer das
+ * Anstossen (Herzverlust). Am Rand ist blocked FALSE. */
 CanLeave(word a)
 {
     Boolean b;
@@ -432,6 +541,8 @@ CanLeave(word a)
 
 /* Pfeil vom Feld nehmen */
 static void
+/* CanLeave ist die Ja/Nein-Frage dazu, wenn die Strecke egal ist
+ * (Tipp-Suche). */
 RemoveArrow(word a)
 {
     word cells[MAXLEN], n, i;
@@ -445,6 +556,10 @@ RemoveArrow(word a)
 
 /* Tipp: der zuletzt gelegte noch vorhandene Pfeil ist immer frei */
 static sword
+/* RemoveArrow loescht alle Zellen des Pfeils aus beiden Feldern
+ * und zaehlt nAlive herunter. aTail/aHead bleiben stehen; ob ein
+ * Pfeil noch da ist, entscheidet Alive ueber owner[] an der
+ * Spitze, nicht ein eigenes Flag. */
 FindHint(void)
 {
     sword a;
@@ -455,6 +570,10 @@ FindHint(void)
 }
 
 static Boolean
+/* FindHint geht die Pfeile rueckwaerts durch: Der zuletzt gelegte
+ * noch vorhandene Pfeil hat nach der Erzeuger-Invariante immer
+ * eine freie Gerade, also ist der erste Treffer von hinten ein
+ * gueltiger Tipp. -1 heisst: kein Pfeil mehr (Level leer). */
 Alive(word a)
 {
     return owner[aHead[a]] == a + 1;
