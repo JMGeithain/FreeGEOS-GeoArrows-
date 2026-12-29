@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   GeoArrows 1.0 fuer FreeGEOS
+#  PROJEKT:   GeoArrows 1.0.3 fuer FreeGEOS
 #  DATEI:     geoarrow.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################

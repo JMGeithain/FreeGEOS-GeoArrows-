@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   GeoArrows 1.0 fuer FreeGEOS
+ *  PROJEKT:   GeoArrows 1.0.3 fuer FreeGEOS
  *  DATEI:     geoarrow.goc
  *
  *  Denkspiel mit Pfeilen nach dem Vorbild der iPhone-Pfeil-Raetsel
@@ -256,7 +256,7 @@
 @object GenInteractionClass GAAboutDialog = {
     GI_visMoniker = "Info \237ber GeoArrows";
     GI_comp = @GAAboutLine1, @GAAboutLine2, @GAAboutLogoGlyph,
-              @GAAboutLine4, @GAAboutLine5, @GAAboutOK;
+              @GAAboutLine4, @GAAboutLine5, @GAAboutLine6, @GAAboutOK;
     GII_visibility = GIV_DIALOG;
     GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
@@ -264,10 +264,15 @@
 /* Die Zeilen des Info-Fensters als reine Beschriftungen (Glyphs),
  * dazwischen das Logo; der OK-Knopf schliesst den Dialog. */
 @object GenGlyphClass GAAboutLine1 = { GI_visMoniker = "GeoArrows"; }
-@object GenGlyphClass GAAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass GAAboutLine2 = { GI_visMoniker = "Version 1.0.3"; }
 @object GenGlyphClass GAAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
 @object GenGlyphClass GAAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass GAAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
+/* KI-Zeile (Johannes, 28.12.2026): ehrlich sagen, dass das
+ * Programm mit Hilfe von KI entstanden ist. Sie steht als
+ * letzte Zeile vor dem OK-Knopf; uebrige Info und Logo
+ * bleiben unveraendert, ESC/OK schliessen wie bisher. */
+@object GenGlyphClass GAAboutLine6 = { GI_visMoniker = "Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)"; }
 @object GenTriggerClass GAAboutOK = {
     GI_visMoniker = @VMO_CANCEL, "OK";
     GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
@@ -1985,7 +1990,8 @@ FireAt(sword r, sword c)
  * flags sagt u. a. Loslassen und Zusatztasten. Pfeiltasten bewegen
  * den Rahmen, Eingabe/Leertaste schicken den Pfeil im Rahmen los
  * oder gehen im Endzustand weiter, Buchstaben sind die Kurzbefehle
- * R, T, N, P, G, F1 Hilfe, F3 Beenden. Nicht behandelte Tasten
+ * R, T, N, P, G, F1 Hilfe (F3 Beenden macht die Oberflaeche
+ * selbst). Nicht behandelte Tasten
  * gehen an die Oberklasse. */
 @method GAContentClass, MSG_META_KBD_CHAR
 {
@@ -2003,8 +2009,9 @@ FireAt(sword r, sword c)
     }
     /* Steuertasten: Pfeile bewegen den Rahmen in den Richtungen
      * 0 bis 3, Eingabe schiesst bzw. geht weiter, F1 oeffnet die
-     * Hilfe und F3 beendet, beide nur beim ersten Druck, damit
-     * Tastenwiederholung sie nicht mehrfach ausloest. */
+     * Hilfe, nur beim ersten Druck, damit Tastenwiederholung
+     * sie nicht mehrfach ausloest. F3 steht hier bewusst nicht:
+     * Beenden macht die Oberflaeche (siehe unten). */
     if (ctrl) {
         switch (lo) {
         case VC_RIGHT: MoveCursor(0); return;
@@ -2016,15 +2023,40 @@ FireAt(sword r, sword c)
             else if (sCurShown) FireAt(sCurR, sCurC);
             return;
         case VC_F1:
-            if (flags & CF_FIRST_PRESS) {
-                HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
-            }
+            /* Hilfe NICHT selbst ausloesen (1.0.1): Bis 1.0 stand
+             * hier HelpSendHelpNotification() mit den Literalen
+             * "TOC" und HELP_FILE. Diese Routine alloziert zuerst
+             * ihren Benachrichtigungs-Block - dabei koennen
+             * bewegliche Ressourcen verschoben werden - und
+             * kopiert die Texte erst danach ueber die alten
+             * Zeiger; sie zeigen dann ins Leere (bei GeoWeihnacht
+             * 1.3 stuerzte F1 so mit KR-09 ab, sobald die
+             * Hilfedatei installiert war). Der Fragezeichen-Knopf
+             * ging immer, weil die Oberflaeche die Hilfe selbst
+             * oeffnet. Darum F1 jetzt wie eine unbekannte Taste
+             * nach oben weiterreichen (nur beim ersten Druck,
+             * nicht bei Wiederholung): Die Oberflaeche findet
+             * ueber ATTR_GEN_HELP_CONTEXT "TOC" am Hauptfenster
+             * und ATTR_GEN_HELP_FILE am Programmobjekt dieselbe
+             * Hilfe - ein Weg fuer F1 und Fragezeichen, kein
+             * Doppel-Oeffnen. */
+            if (flags & CF_FIRST_PRESS)
+                @send GAContent::MSG_META_FUP_KBD_CHAR(character,
+                                                      flags, state);
             return;
-        case VC_F3:
-            if (flags & CF_FIRST_PRESS) {
-                @call GAApp::MSG_GEN_APPLICATION_INITIATE_UI_QUIT();
-            }
-            return;
+        /* Kein eigener F3-Zweig (1.0.1): Bis 1.0 rief das
+         * Spielfeld hier selbst MSG_GEN_APPLICATION_INITIATE_
+         * UI_QUIT auf (@call, spaeter versuchsweise @send).
+         * Seit der F1-Hilfe-Fix den HelpSendHelpNotification-
+         * Aufruf entfernt hat, stuerzte F3 damit in Basebox
+         * reproduzierbar mit KR-09 ab - das Programm endet,
+         * waehrend die Tasten-Nachricht an das Spielfeld noch
+         * laeuft. Der Menuepunkt "Beende GeoArrows" ging
+         * immer. Darum F3 jetzt gar nicht selbst behandeln:
+         * Die Taste faellt unten an die Oberklasse
+         * (@callsuper) und die Oberflaeche beendet das
+         * Programm ueber ihren F3-Menuepunkt selbst - in
+         * Basebox so geprueft (F1, Hilfe schliessen, F3). */
         }
     /* Normale Zeichen: Leertaste schiesst bzw. geht weiter oder
      * zeigt erst den Rahmen (MoveCursor mit 0xFF bewegt nicht).

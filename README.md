@@ -1,5 +1,7 @@
 # GeoArrows für FreeGEOS
 
+**Version 1.0.3 (29. Dezember 2026):** Ursache der Schraffur beim wiederholten Info-Öffnen behoben: Der GString des Info-Logos fehlte die Endemarke `GSEndString()` (die Programmsymbole hatten sie schon). Minimal-App unter ISUI 1280×1024: ohne Endemarke 8/8 Varianten mit Artefakten ab dem 2. Öffnen, mit Endemarke zweimal 5× pixelgleich sauber, Logo sichtbar und transparent. Nur diese eine Zeile im Logo plus Versionsnummer geändert, sonst unverändert. Lokal, nichts hochgeladen; Johannes' Retest entscheidet.
+
 Denkspiel mit Pfeilen nach dem Vorbild der iPhone-Pfeil-Rätsel
 („Amaze GO! – Pfeil Rätsel“ von Oakever Games). Eigene Umsetzung in GOC/C
 für FreeGEOS / PC/GEOS 2.x und neuer – es wurde kein fremder Code
@@ -123,4 +125,12 @@ siehe `.github/workflows/bauen.yml`. Alle Texte stehen in der Ressource
 Kennung `GARF`, Hersteller-ID 16506.
 
 ---
+## Version 1.0.2 (28. Dezember 2026)
+
+Info-Fenster ergänzt: „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“. Übrige Info-Inhalte, Logo und ESC/OK unverändert; nur die Patch-Version ist erhöht. Noch nicht hochgeladen; Johannes’ Retest steht aus.
+
 2026 © by Möllerjaner – Johannes Möller, Syhra · Apache-2.0
+
+## Echte GeoWrite-Hilfe (25. Dezember 2026)
+
+Aus `hilfe/HILFE-VORSCHLAG.TXT` wurde die compilierte Hilfedatei `fertig/GARROWH.000` („GeoArrows Hilfe“) erzeugt (Berkeley-Systemschrift, Umlaute korrekt). Sie gehört nach `USERDATA\HELP`; F1 bzw. das Fragezeichen öffnet sie. Nur eine Sprachfassung mit demselben Langnamen darf dort liegen. Version 1.0.1 (25. Dezember 2026): F1 löst die Hilfe nicht mehr selbst per `HelpSendHelpNotification()` aus – diese Routine alloziert zuerst ihren Block (bewegliche Ressourcen können dabei wandern) und kopiert die Text-Literale erst danach über die alten Zeiger, was bei GeoWeihnacht 1.3 mit KR-09 abstürzte, sobald die Hilfedatei installiert war. F1 geht jetzt wie eine unbekannte Taste per `MSG_META_FUP_KBD_CHAR` an die Oberfläche, die die Hilfe über `ATTR_GEN_HELP_FILE` (Programmobjekt) und `ATTR_GEN_HELP_CONTEXT "TOC"` (Hauptfenster) öffnet – derselbe Weg wie der Fragezeichen-Knopf, kein Doppel-Öffnen. Dabei fiel in Basebox auf: F3 stürzte mit KR-09 ab, weil die Tastenmethode des Spielfelds das Beenden selbst aufrief, während die Tasten-Nachricht noch lief; F3 wird jetzt gar nicht mehr selbst behandelt und die Oberfläche beendet das Programm über ihren F3-Menüpunkt. Nur lokal gebaut und in Basebox geprüft, noch nicht hochgeladen; Johannes' Retest steht aus.
