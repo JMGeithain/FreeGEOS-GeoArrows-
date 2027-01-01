@@ -1,0 +1,39 @@
+# TOC | GeoArrows – Hilfe
+Das Spielfeld ist voller Pfeile. Schicke sie alle hinaus!
+> Ziel -> Ziel
+> Tipp -> Tipp
+> Steuerung -> Steuerung
+> Level und Stufen -> Level
+> Aussehen und Bildschirm -> Aussehen
+
+# Ziel | Ziel
+Klicke einen Pfeil an: Er gleitet mit der Spitze voran seinen eigenen Weg entlang und fliegt geradeaus in Richtung der Spitze aus dem Feld.
+Liegt in dieser Richtung ein anderer Pfeil, stößt er an, leuchtet rot auf und gleitet zurück. Das kostet ein Leben. Du hast drei Leben je Level.
+Jedes Level ist lösbar; es kommt nur auf die richtige Reihenfolge an.
+Siehe auch: [Tipp](Tipp)
+
+# Tipp | Tipp
+Kommst du nicht weiter, klicke auf **Tipp** oder drücke T. Ein Pfeil, der gerade frei hinaus kann, wird grün. Der Tipp kostet nichts.
+
+# Steuerung | Steuerung
+* **Mausklick auf Pfeil:** Pfeil losschicken
+* **Pfeiltasten:** roten Auswahlrahmen zeigen und bewegen
+* **Leertaste oder Eingabe:** Pfeil im Rahmen losschicken
+* **T:** Tipp
+* **R:** Level neu starten
+* **N und P:** nächstes und voriges Level
+* **G:** Raster (Punkte auf leeren Feldern) ein oder aus
+
+# Level | Level und Stufen
+Es gibt 999 Level. Das Feld wächst von 5 x 4 auf bis zu 40 x 30 Felder, die Pfeile werden länger, haben mehr Haken und blockieren sich stärker.
+* **Leicht:** Level 1 bis 9
+* **Mittel:** Level 10 bis 29
+* **Hart:** Level 30 bis 59
+* **Sehr hart:** Level 60 bis 119
+* **Extrem:** ab Level 120
+Ein gelöstes Level schaltet das nächste frei. Unter **Level** kannst du jedes freigeschaltete Level wählen.
+
+# Aussehen | Aussehen und Bildschirm
+Unter **Optionen** wählst du zwischen **Pfeile auf Creme**, **Pfeile auf Mint** und **Schlangen auf der Wiese**.
+**16 Farben** ist für einfache Grafikkarten gedacht und wird bei 16-Farben-Treibern von selbst gewählt.
+GeoArrows startet maximiert. Das Spielfeld wird immer so groß wie das Fenster, auf einem großen Bildschirm werden die Pfeile also größer.
